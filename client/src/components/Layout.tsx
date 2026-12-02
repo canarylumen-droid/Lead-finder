@@ -9,7 +9,7 @@ import {
 interface NavItem {
   label: string;
   path:  string;
-  Icon:  React.ComponentType<{ size?: number; className?: string }>;
+  Icon:  React.ComponentType<{ size?: number | string; className?: string }>;
 }
 
 const NAV: NavItem[] = [

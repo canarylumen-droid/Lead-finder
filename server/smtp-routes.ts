@@ -280,7 +280,7 @@ smtpRouter.post("/api/smtp/mappings/auto-assign", async (req: Request, res: Resp
 smtpRouter.put("/api/smtp/mappings/domain/:domain", async (req: Request, res: Response) => {
   const userId = requireUser(req, res);
   if (!userId) return;
-  const domain = req.params.domain;
+  const domain = String(req.params.domain);
   const { primaryAccountId } = z.object({ primaryAccountId: z.number().int().positive().nullable() }).parse(req.body);
 
   if (primaryAccountId === null) {

@@ -6,10 +6,10 @@ import { leads, scrapeSessions, type InsertLead } from "../../shared/schema.js";
 import { eq } from "drizzle-orm";
 import { scraperEvents } from "../events.js";
 import { findEmailForBusiness, hasMXRecord } from "./email-finder.js";
+import { cancelledSessions, pausedSessions } from "./shared-session.js";
 
-// ─── Global session control sets (imported by routes.ts) ─────────────────────
-export const cancelledSessions = new Set<number>();
-export const pausedSessions    = new Set<number>();
+// ─── Global session control sets (shared across all scrapers) ────────────────
+export { cancelledSessions, pausedSessions };
 
 export interface ScrapeConfig {
   sessionId: number;

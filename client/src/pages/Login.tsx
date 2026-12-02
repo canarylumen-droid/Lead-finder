@@ -46,7 +46,7 @@ export default function Login({ onLogin }: Props) {
             </svg>
           </div>
           <h1 className="text-2xl font-bold text-white">Lead Finder</h1>
-          <p className="text-[hsl(var(--muted-foreground))] text-sm mt-1">Google Maps Lead Scraper</p>
+          <p className="text-[hsl(var(--muted-foreground))] text-sm mt-1">Investor, VC &amp; B2B Lead Finder</p>
         </div>
 
         <div className="bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-2xl p-8">

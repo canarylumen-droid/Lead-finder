@@ -69,12 +69,16 @@ export async function getLeadsBySession(
 export async function streamLeadsForCSV(
   sessionId: number,
   userId: number,
-  emailOnly = false
+  emailOnly = false,
+  pitchFormOnly = false
 ): Promise<Lead[]> {
   const conds = [eq(leads.sessionId, sessionId), eq(leads.userId, userId)];
   if (emailOnly) {
     const { isNotNull, ne } = await import("drizzle-orm");
     conds.push(isNotNull(leads.email), ne(leads.email, ""));
+  }
+  if (pitchFormOnly) {
+    conds.push(eq(leads.hasPitchForm, 1));
   }
   return db.select().from(leads).where(and(...conds));
 }

@@ -233,7 +233,7 @@ export default function MailcowPage({ user }: { user: User }) {
 
   // ── Auto-assign selected domains round-robin to SMTP accounts ────────────
   async function autoAssignSelected() {
-    const list = [...selected];
+    const list = Array.from(selected);
     if (list.length === 0) { toast("Select at least one domain first", false); return; }
     if (smtpAccounts.length === 0) { toast("No SMTP accounts found — add accounts first", false); return; }
     setAutoAssigning(true);

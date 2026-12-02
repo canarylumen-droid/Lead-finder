@@ -17,12 +17,14 @@ export type InsertUser = z.infer<typeof insertUserSchema>;
 export const scrapeSessions = pgTable("scrape_sessions", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull(),
+  sourceType: text("source_type").notNull().default("google_maps"),
   niches: text("niches").notNull(),
   cities: text("cities").notNull(),
   country: text("country").notNull(),
   maxReviews: integer("max_reviews").notNull().default(40),
   targetVolume: integer("target_volume").notNull().default(500),
   includePhone: integer("include_phone").notNull().default(1),
+  configJson: text("config_json"),
   status: text("status").notNull().default("running"),
   leadsCount: integer("leads_count").notNull().default(0),
   emailCount: integer("email_count").notNull().default(0),
@@ -42,6 +44,7 @@ export const leads = pgTable("leads", {
   id: serial("id").primaryKey(),
   sessionId: integer("session_id").notNull(),
   userId: integer("user_id").notNull(),
+  sourceType: text("source_type").notNull().default("google_maps"),
   niche: text("niche").notNull(),
   city: text("city").notNull(),
   country: text("country").notNull(),
@@ -53,7 +56,23 @@ export const leads = pgTable("leads", {
   address: text("address"),
   email: text("email"),
   emailVerified: integer("email_verified").default(0),
+  emailSource: text("email_source"),
+  emailStatus: text("email_status"),
   mapsUrl: text("maps_url"),
+  pitchFormUrl: text("pitch_form_url"),
+  hasPitchForm: integer("has_pitch_form").default(0),
+  roleTitle: text("role_title"),
+  firmName: text("firm_name"),
+  linkedinUrl: text("linkedin_url"),
+  twitterUrl: text("twitter_url"),
+  crunchbaseUrl: text("crunchbase_url"),
+  angellistUrl: text("angellist_url"),
+  investorType: text("investor_type"),
+  stages: text("stages"),
+  sectors: text("sectors"),
+  checkSize: text("check_size"),
+  fundSize: text("fund_size"),
+  bio: text("bio"),
   scrapedAt: timestamp("scraped_at").defaultNow(),
 }, (t) => ({
   sessionIdx: uniqueIndex("leads_session_name_city_idx").on(t.sessionId, t.name, t.city),
@@ -157,13 +176,51 @@ export const appSettings = pgTable("app_settings", {
 });
 
 // ── API Schemas ───────────────────────────────────────────────────────────────
+export const SOURCE_TYPES = ["google_maps", "nfx_signal", "linkedin_xray", "vc_websites", "web_investors"] as const;
+export type SourceType = (typeof SOURCE_TYPES)[number];
+
 export const launchSessionSchema = z.object({
-  niches: z.array(z.string().min(1)).min(1),
-  cities: z.array(z.string().min(1)).min(1),
-  countries: z.array(z.string().min(1)).min(1),
-  cityCountryMap: z.record(z.string(), z.string()),
+  sourceType: z.enum(SOURCE_TYPES).default("google_maps"),
+  niches: z.array(z.string().min(1)).default([]),
+  cities: z.array(z.string().min(1)).default([]),
+  countries: z.array(z.string().min(1)).default([]),
+  cityCountryMap: z.record(z.string(), z.string()).default({}),
   maxReviews: z.number().int().min(0).max(100000).default(40),
   targetVolume: z.number().int().min(1).max(500000).default(500),
   includePhone: z.number().int().min(0).max(1).default(1),
+  nfxListSlugs: z.array(z.string().min(1)).optional(),
+  firmUrls: z.array(z.string().min(1)).optional(),
+  stages: z.array(z.string().min(1)).optional(),
+  roles: z.array(z.string().min(1)).optional(),
+  investorTypes: z.array(z.string().min(1)).optional(),
+  includeEmailPatterns: z.boolean().default(false),
+  onlyWithPitchForm: z.boolean().default(false),
+  verifySmtp: z.boolean().default(true),
+  aiEnrich: z.boolean().default(false),
+}).superRefine((val, ctx) => {
+  if (val.sourceType === "google_maps") {
+    if (val.niches.length === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Add at least one niche" });
+    }
+    if (val.cities.length === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Select at least one city" });
+    }
+  } else if (val.sourceType === "nfx_signal") {
+    if (val.niches.length === 0 && (!val.nfxListSlugs || val.nfxListSlugs.length === 0) && (!val.stages || val.stages.length === 0) && (!val.investorTypes || val.investorTypes.length === 0)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Select at least one NFX Signal list, investor type, sector, or stage" });
+    }
+  } else if (val.sourceType === "linkedin_xray") {
+    if (val.niches.length === 0 && (!val.roles || val.roles.length === 0) && (!val.investorTypes || val.investorTypes.length === 0)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Enter at least one role, investor type, or keyword" });
+    }
+  } else if (val.sourceType === "vc_websites") {
+    if (val.niches.length === 0 && (!val.firmUrls || val.firmUrls.length === 0) && (!val.investorTypes || val.investorTypes.length === 0)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Enter VC firm URLs, investor types, or search keywords" });
+    }
+  } else if (val.sourceType === "web_investors") {
+    if (val.niches.length === 0 && (!val.stages || val.stages.length === 0) && (!val.investorTypes || val.investorTypes.length === 0)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Enter at least one investor type, sector, or stage" });
+    }
+  }
 });
 export type LaunchSessionInput = z.infer<typeof launchSessionSchema>;

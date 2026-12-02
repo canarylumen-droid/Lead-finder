@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import { promises as dns } from "dns";
+import net from "net";
 
 // ─── Department emails that always reply — never filter these ─────────────────
 // Even if the domain is generic (gmail/outlook), these local parts are legit contacts.
@@ -31,13 +32,20 @@ const SKIP_DOMAINS = [
   "sentry.io","sentry-cdn.com","google.com","googleapis.com",
   "facebook.com","twitter.com","instagram.com","linkedin.com",
   "cloudflare.com","amazonaws.com","w3.org","schema.org",
-  "example.com","yourdomain.com","domain.com","email.com",
+  "example.com","yourdomain.com","domain.com","email.com","test.com",
+  "prnewswire.com","businesswire.com","globenewswire.com",
   "wixpress.com","squarespace.com","mailchimp.com","constantcontact.com",
   "wordpress.com","godaddy.com","namecheap.com","sendgrid.net",
   "mailgun.org","zendesk.com","intercom.io","hubspot.com",
   "temp-mail.org","mailinator.com","guerrillamail.com","yopmail.com",
   "10minutemail.com","throwam.com","sharklasers.com","guerrillamailblock.com",
 ];
+
+const PLACEHOLDER_EMAILS = new Set([
+  "test@test.com", "user@domain.com", "name@company.com", "name@domain.com",
+  "you@example.com", "your@email.com", "email@domain.com", "info@yourdomain.com",
+  "contact@yourdomain.com", "johndoe@example.com", "jane@doe.com",
+]);
 
 const EMAIL_REGEX = /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g;
 
@@ -53,11 +61,13 @@ export function isValidEmail(email: string): boolean {
   const emailRegex = /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/;
   if (!emailRegex.test(email)) return false;
   const lower = email.toLowerCase();
+  if (PLACEHOLDER_EMAILS.has(lower)) return false;
   const [local, domain] = lower.split("@");
   if (!local || !domain) return false;
 
   // ── Skip noise domains first — no exceptions ─────────────────────────────────
   if (SKIP_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return false;
+  if (/^(test|example|placeholder)\./.test(domain) || local === "test") return false;
 
   // ── Always allow known department local parts (sales@, contact@, hello@, etc.) ──
   // Domain check already passed above, so sales@gmail.com is fine; sales@google.com is not.
@@ -210,7 +220,7 @@ export async function findEmailForBusiness(websiteUrl: string): Promise<string |
 
 /** Soft DNS validation — checks domain has active mail servers */
 export async function hasMXRecord(email: string): Promise<boolean> {
-  const domain = email.split("@")[1];
+  const domain = email.includes("@") ? email.split("@")[1] : email;
   if (!domain) return false;
   try {
     const records = await dns.resolveMx(domain);
@@ -219,3 +229,423 @@ export async function hasMXRecord(email: string): Promise<boolean> {
     return false;
   }
 }
+
+export type EmailVerificationStatus =
+  | "smtp_verified"
+  | "catch_all"
+  | "mx_verified"
+  | "invalid"
+  | "unverified";
+
+export interface EmailVerifyResult {
+  valid: boolean;
+  status: EmailVerificationStatus;
+  mxHost: string | null;
+}
+
+async function resolveBestMx(domain: string): Promise<string | null> {
+  try {
+    const records = await dns.resolveMx(domain);
+    if (!records || records.length === 0) return null;
+    records.sort((a, b) => a.priority - b.priority);
+    return records[0].exchange;
+  } catch {
+    return null;
+  }
+}
+
+function smtpProbeHost(
+  mxHost: string,
+  targetEmail: string,
+  bogusEmail: string,
+  timeoutMs = 4000,
+): Promise<"smtp_verified" | "catch_all" | "invalid" | "unreachable"> {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host: mxHost, port: 25 });
+    let step = 0;
+    let buffer = "";
+    let done = false;
+    let targetAccepted = false;
+
+    const finish = (res: "smtp_verified" | "catch_all" | "invalid" | "unreachable") => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { socket.write("QUIT\r\n"); } catch {}
+      socket.destroy();
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => finish("unreachable"), timeoutMs);
+
+    socket.on("error", () => finish("unreachable"));
+    socket.on("timeout", () => finish("unreachable"));
+    socket.on("close", () => finish("unreachable"));
+
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        if (!/^\d{3}[ -]/.test(line)) continue;
+        // Wait for final line of multi-line SMTP reply (space after 3 digits)
+        if (line[3] === "-") continue;
+        const code = parseInt(line.slice(0, 3), 10);
+
+        if (step === 0) {
+          if (code !== 220) return finish("unreachable");
+          step = 1;
+          socket.write("EHLO leadfinder.local\r\n");
+        } else if (step === 1) {
+          if (code < 200 || code >= 400) return finish("unreachable");
+          step = 2;
+          socket.write("MAIL FROM:<verify@leadfinder.local>\r\n");
+        } else if (step === 2) {
+          if (code < 200 || code >= 400) return finish("unreachable");
+          step = 3;
+          socket.write(`RCPT TO:<${targetEmail}>\r\n`);
+        } else if (step === 3) {
+          if (code === 250 || code === 251) {
+            targetAccepted = true;
+            step = 4;
+            socket.write(`RCPT TO:<${bogusEmail}>\r\n`);
+          } else if (code >= 500 && code < 600) {
+            return finish("invalid");
+          } else {
+            return finish("unreachable");
+          }
+        } else if (step === 4) {
+          if (!targetAccepted) return finish("unreachable");
+          if (code === 250 || code === 251) return finish("catch_all");
+          return finish("smtp_verified");
+        }
+      }
+    });
+  });
+}
+
+/**
+ * Verifies an email without AI:
+ * 1. Syntax check
+ * 2. Live DNS MX check
+ * 3. Optional SMTP RCPT TO handshake + catch-all detection (falls back to mx_verified if port 25 is blocked)
+ */
+export async function verifyEmailAddress(
+  email: string,
+  opts: { smtpCheck?: boolean } = {},
+): Promise<EmailVerifyResult> {
+  if (!isValidEmail(email)) {
+    return { valid: false, status: "invalid", mxHost: null };
+  }
+  const domain = email.split("@")[1]?.toLowerCase();
+  if (!domain) return { valid: false, status: "invalid", mxHost: null };
+
+  const mxHost = await resolveBestMx(domain);
+  if (!mxHost) {
+    return { valid: false, status: "invalid", mxHost: null };
+  }
+
+  if (opts.smtpCheck === false) {
+    return { valid: true, status: "mx_verified", mxHost };
+  }
+
+  const bogus = `lf_check_${Math.random().toString(36).slice(2, 10)}@${domain}`;
+  const probe = await smtpProbeHost(mxHost, email, bogus, 4000);
+
+  if (probe === "invalid") return { valid: false, status: "invalid", mxHost };
+  if (probe === "smtp_verified") return { valid: true, status: "smtp_verified", mxHost };
+  if (probe === "catch_all") return { valid: true, status: "catch_all", mxHost };
+  return { valid: true, status: "mx_verified", mxHost };
+}
+
+// ─── Investor / Decision-Maker Email Finder ───────────────────────────────────
+const INVESTOR_LOCAL_BONUS = new Set([
+  "pitch", "deals", "deal", "invest", "investments", "founders", "founder",
+  "submissions", "submit", "hello", "hi", "contact", "team", "info", "ir",
+  "partners", "partner", "ventures", "capital",
+]);
+
+const INVESTOR_PATHS = [
+  "/team",
+  "/people",
+  "/partners",
+  "/investment-team",
+  "/about",
+  "/about-us",
+  "/contact",
+  "/contact-us",
+  "/pitch",
+  "/founders",
+];
+
+const SOCIAL_PROFILE_HOSTS = [
+  "linkedin.com", "twitter.com", "x.com", "facebook.com", "instagram.com",
+  "crunchbase.com", "angel.co", "wellfound.com", "signal.nfx.com", "youtube.com",
+  "github.com", "medium.com", "substack.com",
+];
+
+export function isFirmWebsite(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const host = new URL(url.startsWith("http") ? url : `https://${url}`).hostname.toLowerCase();
+    return !SOCIAL_PROFILE_HOSTS.some((s) => host === s || host.endsWith(`.${s}`));
+  } catch {
+    return false;
+  }
+}
+
+export function extractDomain(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const host = new URL(url.startsWith("http") ? url : `https://${url}`).hostname.toLowerCase();
+    return host.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+function cleanToken(s: string | null | undefined): string {
+  return (s ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function extractAllEmailsFromHtml(html: string): string[] {
+  const $ = cheerio.load(html);
+  const found = new Set<string>();
+
+  // 1. mailto: links
+  $('a[href^="mailto:"], a[href^="MAILTO:"]').each((_, el) => {
+    const href = $(el).attr("href") || "";
+    const email = href.replace(/^mailto:/i, "").split(/[?#]/)[0].trim().toLowerCase();
+    if (isValidEmail(email)) found.add(email);
+  });
+
+  // 2. JSON-LD
+  $('script[type="application/ld+json"]').each((_, el) => {
+    try {
+      const data = JSON.parse($(el).html() || "{}");
+      const walk = (obj: unknown) => {
+        if (!obj || typeof obj !== "object") return;
+        const rec = obj as Record<string, unknown>;
+        if (typeof rec.email === "string" && isValidEmail(rec.email)) found.add(rec.email.toLowerCase());
+        for (const v of Object.values(rec)) walk(v);
+      };
+      walk(data);
+    } catch {}
+  });
+
+  // 3. Visible HTML (keep header/footer because VC pitch/contact emails live there)
+  $("script, style, noscript, code, pre").remove();
+  const bodyHtml = $.html();
+  const matches = bodyHtml.match(EMAIL_REGEX) || [];
+  for (const m of matches) {
+    const e = m.toLowerCase();
+    if (isValidEmail(e)) found.add(e);
+  }
+
+  // 4. Common obfuscation: name [at] domain [dot] com
+  const text = $.text();
+  const obfMatches = text.match(/[a-zA-Z0-9._%+\-]+\s*(?:\[at\]|\(at\))\s*[a-zA-Z0-9.\-]+\s*(?:\[dot\]|\(dot\))\s*[a-zA-Z]{2,}/gi) || [];
+  for (const raw of obfMatches) {
+    const norm = raw
+      .replace(/\s*(?:\[at\]|\(at\))\s*/gi, "@")
+      .replace(/\s*(?:\[dot\]|\(dot\))\s*/gi, ".")
+      .toLowerCase();
+    if (isValidEmail(norm)) found.add(norm);
+  }
+
+  return Array.from(found);
+}
+
+function scorePersonEmail(
+  email: string,
+  first: string,
+  last: string,
+  firmDomain: string | null,
+): number {
+  const [local, domain] = email.toLowerCase().split("@");
+  if (!local || !domain) return 0;
+
+  let score = 0;
+  if (firmDomain && (domain === firmDomain || domain.endsWith(`.${firmDomain}`))) {
+    score += 40;
+  }
+
+  const localClean = cleanToken(local);
+  if (first && last) {
+    const patterns = [
+      `${first}${last}`,
+      `${first}.${last}`,
+      `${first}_${last}`,
+      `${first[0]}${last}`,
+      `${first[0]}.${last}`,
+      `${first}${last[0]}`,
+    ];
+    if (patterns.some((p) => local === p || localClean === cleanToken(p))) {
+      return score + 250;
+    }
+  }
+  if (first && first.length >= 2 && (local === first || localClean === first)) {
+    return score + 200;
+  }
+  if (last && last.length >= 3 && localClean.includes(last)) {
+    return score + 160;
+  }
+  if (first && first.length >= 3 && localClean.includes(first)) {
+    return score + 140;
+  }
+  if (INVESTOR_LOCAL_BONUS.has(local)) {
+    return score + 100;
+  }
+  if (/^[a-z]+\.[a-z]+$/.test(local)) {
+    return score + 60;
+  }
+  return score + 20;
+}
+
+export interface PersonEmailResult {
+  email: string;
+  verified: boolean;
+  source: "website_scraped" | "team_page" | "pattern_inferred" | "web_snippet";
+  emailStatus: EmailVerificationStatus;
+}
+
+export async function findEmailForPerson(opts: {
+  websiteUrl?: string | null;
+  profileUrl?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  allowPatternFallback?: boolean;
+  verifySmtp?: boolean;
+}): Promise<PersonEmailResult | null> {
+  const first = cleanToken(opts.firstName);
+  const last = cleanToken(opts.lastName);
+
+  const candidateSite = isFirmWebsite(opts.websiteUrl)
+    ? opts.websiteUrl!
+    : isFirmWebsite(opts.profileUrl)
+      ? opts.profileUrl!
+      : null;
+
+  if (!candidateSite) return null;
+
+  let base: URL;
+  try {
+    base = new URL(candidateSite.startsWith("http") ? candidateSite : `https://${candidateSite}`);
+  } catch {
+    return null;
+  }
+
+  const origin = base.origin;
+  const firmDomain = extractDomain(origin);
+
+  const urlsToCheck = new Set<string>();
+  if (isFirmWebsite(opts.profileUrl)) {
+    urlsToCheck.add(
+      opts.profileUrl!.startsWith("http") ? opts.profileUrl! : `https://${opts.profileUrl!}`,
+    );
+  }
+  urlsToCheck.add(origin);
+  for (const p of INVESTOR_PATHS.slice(0, 6)) {
+    urlsToCheck.add(`${origin}${p}`);
+  }
+
+  const pages = await Promise.allSettled(
+    Array.from(urlsToCheck).map(async (u) => ({ url: u, html: await fetchPage(u, 4500) })),
+  );
+
+  const candidates: Array<{ email: string; score: number; fromTeam: boolean }> = [];
+  for (const res of pages) {
+    if (res.status !== "fulfilled" || !res.value.html) continue;
+    const isTeam = /\/(team|people|partners|leadership)/i.test(res.value.url);
+    const emails = extractAllEmailsFromHtml(res.value.html);
+    for (const email of emails) {
+      candidates.push({
+        email,
+        score: scorePersonEmail(email, first, last, firmDomain),
+        fromTeam: isTeam,
+      });
+    }
+  }
+
+  // Try remaining paths if nothing found yet
+  if (candidates.length === 0) {
+    for (const p of INVESTOR_PATHS.slice(6)) {
+      const html = await fetchPage(`${origin}${p}`, 3500);
+      if (!html) continue;
+      const emails = extractAllEmailsFromHtml(html);
+      for (const email of emails) {
+        candidates.push({
+          email,
+          score: scorePersonEmail(email, first, last, firmDomain),
+          fromTeam: false,
+        });
+      }
+      if (candidates.length > 0) break;
+    }
+  }
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates[0];
+    const check = await verifyEmailAddress(best.email, { smtpCheck: opts.verifySmtp !== false });
+    return {
+      email: best.email,
+      verified: check.valid,
+      source: best.fromTeam ? "team_page" : "website_scraped",
+      emailStatus: check.status,
+    };
+  }
+
+  // Optional pattern fallback when domain has active MX records and name is known
+  if (opts.allowPatternFallback && firmDomain && first) {
+    const mxHost = await resolveBestMx(firmDomain);
+    if (mxHost) {
+      const patterns = last
+        ? [
+            `${first}.${last}@${firmDomain}`,
+            `${first}@${firmDomain}`,
+            `${first[0]}${last}@${firmDomain}`,
+          ]
+        : [`${first}@${firmDomain}`];
+
+      // If SMTP check is enabled, test patterns to find an actually accepted address
+      if (opts.verifySmtp !== false) {
+        for (const pEmail of patterns) {
+          const check = await verifyEmailAddress(pEmail, { smtpCheck: true });
+          if (check.status === "smtp_verified") {
+            return {
+              email: pEmail,
+              verified: true,
+              source: "pattern_inferred",
+              emailStatus: "smtp_verified",
+            };
+          }
+          if (check.status === "catch_all" || check.status === "mx_verified") {
+            return {
+              email: patterns[0],
+              verified: false,
+              source: "pattern_inferred",
+              emailStatus: check.status,
+            };
+          }
+        }
+      }
+
+      return {
+        email: patterns[0],
+        verified: false,
+        source: "pattern_inferred",
+        emailStatus: "mx_verified",
+      };
+    }
+  }
+
+  return null;
+}
+
+export { fetchPage, extractAllEmailsFromHtml };

@@ -122,7 +122,7 @@ export default function DnsManager({ user }: { user: User }) {
 
   const allRecs  = rd?.records ?? [];
   const recs     = filterDomain === "_all" ? allRecs : allRecs.filter((r) => r.domain === filterDomain);
-  const domains  = [...new Set(allRecs.map((r) => r.domain))].sort();
+  const domains  = Array.from(new Set(allRecs.map((r) => r.domain))).sort();
   const byDomain = recs.reduce<Record<string, DnsRecord[]>>((acc, r) => { (acc[r.domain] ??= []).push(r); return acc; }, {});
 
   const addRec = useMutation({

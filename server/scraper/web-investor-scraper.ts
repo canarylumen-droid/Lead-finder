@@ -1,0 +1,424 @@
+import { chromium, type Browser } from "playwright-chromium";
+import pLimit from "p-limit";
+import * as cheerio from "cheerio";
+import {
+  cancelledSessions,
+  waitIfPaused,
+  loadGlobalSeen,
+  insertLeadRecord,
+  updateLeadEmail,
+  finalizeSession,
+  withTimeout,
+  sleep,
+  type SessionState,
+} from "./shared-session.js";
+import {
+  fetchPage,
+  extractAllEmailsFromHtml,
+  findEmailForPerson,
+  verifyEmailAddress,
+  isFirmWebsite,
+} from "./email-finder.js";
+import { detectPitchFormForSite } from "./pitch-detector.js";
+import { deriveFirmName, extractTeamMembers } from "./vc-website-scraper.js";
+import { extractMetadataFromPages } from "./investor-classifier.js";
+
+export interface WebInvestorConfig {
+  sessionId: number;
+  userId: number;
+  niches: string[];
+  stages: string[];
+  investorTypes?: string[];
+  cities: string[];
+  cityCountryMap: Record<string, string>;
+  targetVolume: number;
+  includeEmailPatterns: boolean;
+  onlyWithPitchForm: boolean;
+  verifySmtp: boolean;
+}
+
+const SKIP_HOSTS = [
+  "linkedin.com", "crunchbase.com", "angel.co", "wellfound.com", "pitchbook.com",
+  "wikipedia.org", "forbes.com", "techcrunch.com", "bloomberg.com", "businessinsider.com",
+  "signal.nfx.com", "openvc.app", "builtin.com", "clutch.co", "yelp.com",
+  "facebook.com", "twitter.com", "x.com", "instagram.com", "youtube.com",
+  "bing.com", "google.com", "duckduckgo.com", "microsoft.com", "reddit.com",
+  "geeksforgeeks.org", "investopedia.com", "coursera.org", "medium.com", "substack.com",
+  "github.com", "slideshare.net", "scribd.com", "hubspot.com", "carta.com",
+  "yahoo.com", "sec.gov", "cbinsights.com", "tracxn.com", "dealroom.co",
+  "prnewswire.com", "businesswire.com", "globenewswire.com", "finsmes.com", "vcnewsdaily.com",
+];
+
+const INVESTOR_SITE_KEYWORDS =
+  /\b(venture capital|venture fund|ventures|seed fund|angel investor|angel group|family office|early[- ]stage|pre[- ]seed|portfolio companies|founders|pitch us|submit (?:your )?deck|invest in)\b/i;
+
+const CRAWL_PATHS = [
+  "/pitch",
+  "/pitch-us",
+  "/submit",
+  "/submit-deck",
+  "/apply",
+  "/team",
+  "/people",
+  "/partners",
+  "/contact",
+  "/contact-us",
+  "/about",
+];
+
+function buildWebQueries(config: WebInvestorConfig): Array<{ query: string; niche: string; city: string; country: string }> {
+  const sectors = config.niches.length > 0 ? config.niches : ["startup", "technology"];
+  const stages = config.stages.length > 0 ? config.stages : ["seed"];
+  const types = config.investorTypes && config.investorTypes.length > 0
+    ? config.investorTypes
+    : ["venture capital", "seed fund", "angel investor"];
+  const cities = config.cities.length > 0 ? config.cities : [""];
+
+  const queries: Array<{ query: string; niche: string; city: string; country: string }> = [];
+
+  for (const sector of sectors) {
+    for (const invType of types.slice(0, 4)) {
+      for (const city of cities) {
+        const stageStr = stages.slice(0, 2).join(" OR ");
+        const templates = [
+          `"${invType}" ("pitch us" OR "submit your deck" OR "submit pitch" OR "apply") "${sector}" ${city}`.trim(),
+          `"${invType}" ("${stageStr}") "${sector}" ("team" OR "partners" OR "contact") ${city}`.trim(),
+        ];
+        for (const q of templates) {
+          queries.push({
+            query: q,
+            niche: sector,
+            city: city || "Global",
+            country: city ? (config.cityCountryMap[city] ?? "Global") : "Global",
+          });
+        }
+      }
+    }
+  }
+  return queries;
+}
+
+async function searchWebForInvestorSites(
+  browser: Browser,
+  query: string,
+  maxPages = 4,
+): Promise<string[]> {
+  const context = await browser.newContext({
+    userAgent:
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    locale: "en-US",
+  });
+
+  const origins = new Set<string>();
+  try {
+    const page = await context.newPage();
+    await page.route("**/*.{png,jpg,jpeg,gif,svg,webp,woff,woff2,mp4,mp3,ico}", (r) => r.abort());
+
+    let nextUrl: string | null = `https://search.yahoo.com/search?p=${encodeURIComponent(query)}`;
+    let pageNum = 0;
+
+    while (nextUrl && pageNum < maxPages) {
+      pageNum++;
+      const ok = await withTimeout(
+        page.goto(nextUrl, { waitUntil: "domcontentloaded", timeout: 18_000 }),
+        22_000,
+        null,
+      );
+      if (!ok) break;
+      await sleep(1_000);
+
+      const res = await page.evaluate(() => {
+        const body = document.body?.innerText?.toLowerCase() || "";
+        const blocked = body.includes("verify you are human") || body.includes("captcha");
+        const hrefs = Array.from(document.querySelectorAll("div.algo h3 a, div.algo a[href^='http']"))
+          .map((a) => a.getAttribute("href") || "")
+          .filter(Boolean);
+        const next = document.querySelector("a.next")?.getAttribute("href") || null;
+        return { blocked, hrefs, next };
+      });
+
+      if (res.blocked || res.hrefs.length === 0) break;
+
+      for (const h of res.hrefs) {
+        try {
+          const u = new URL(h);
+          const host = u.hostname.toLowerCase();
+          if (SKIP_HOSTS.some((s) => host === s || host.endsWith(`.${s}`))) continue;
+          if (isFirmWebsite(u.origin)) origins.add(u.origin);
+        } catch {}
+      }
+
+      nextUrl = res.next
+        ? (res.next.startsWith("http") ? res.next : `https://search.yahoo.com${res.next}`)
+        : null;
+    }
+  } catch {
+  } finally {
+    await context.close().catch(() => {});
+  }
+
+  return Array.from(origins);
+}
+
+export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<void> {
+  const {
+    sessionId, userId, targetVolume, includeEmailPatterns,
+    onlyWithPitchForm, verifySmtp, stages, niches,
+  } = config;
+
+  const state: SessionState = { leadsCount: 0, emailCount: 0, startTime: Date.now() };
+  const globalSeen = await loadGlobalSeen(userId);
+  let browser: Browser | null = null;
+
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+    });
+
+    const queries = buildWebQueries(config);
+    console.log(`[web-investors] session=${sessionId} | queries=${queries.length} | target=${targetVolume}`);
+
+    const discoveredOrigins = new Map<string, { niche: string; city: string; country: string }>();
+    const queryLimit = pLimit(3);
+
+    // Phase 1: Scan web across queries to collect VC / Angel / Fund domains
+    await Promise.all(
+      queries.slice(0, 24).map((q) =>
+        queryLimit(async () => {
+          if (cancelledSessions.has(sessionId)) return;
+          if (discoveredOrigins.size >= Math.max(40, targetVolume * 2)) return;
+          const found = await searchWebForInvestorSites(browser!, q.query, 4);
+          for (const origin of found) {
+            if (!discoveredOrigins.has(origin)) {
+              discoveredOrigins.set(origin, { niche: q.niche, city: q.city, country: q.country });
+            }
+          }
+        }),
+      ),
+    );
+
+    await browser.close().catch(() => {});
+    browser = null;
+
+    console.log(`[web-investors] session=${sessionId} | discovered ${discoveredOrigins.size} unique investor websites`);
+
+    // Phase 2: Deep crawl each discovered website for emails, team partners, and Pitch Us forms
+    const siteLimit = pLimit(10);
+    const emailLimit = pLimit(25);
+    const stageStr = stages.length > 0 ? stages.join(", ") : null;
+    const sectorStr = niches.length > 0 ? niches.join(", ") : null;
+
+    await Promise.all(
+      Array.from(discoveredOrigins.entries()).map(([origin, meta]) =>
+        siteLimit(async () => {
+          if (cancelledSessions.has(sessionId) || state.leadsCount >= targetVolume) return;
+          if (await waitIfPaused(sessionId, state)) return;
+
+          const urls = [origin, ...CRAWL_PATHS.map((p) => `${origin}${p}`)];
+          const fetched = await Promise.allSettled(
+            urls.map(async (u) => ({ url: u, html: await fetchPage(u, 4500) })),
+          );
+
+          const pages: Array<{ url: string; html: string | null }> = [];
+          let firmName = new URL(origin).hostname.replace(/^www\./, "");
+          let description: string | null = null;
+          const allMembers: ReturnType<typeof extractTeamMembers> = [];
+          const siteEmails = new Set<string>();
+
+          for (const r of fetched) {
+            if (r.status !== "fulfilled") continue;
+            pages.push(r.value);
+            if (!r.value.html) continue;
+            const $ = cheerio.load(r.value.html);
+            if (r.value.url === origin) {
+              firmName = deriveFirmName($, origin);
+              description =
+                $('meta[name="description"]').attr("content")?.trim() ||
+                $('meta[property="og:description"]').attr("content")?.trim() ||
+                null;
+            }
+            extractAllEmailsFromHtml(r.value.html).forEach((e) => siteEmails.add(e));
+            allMembers.push(...extractTeamMembers($));
+          }
+
+          // Detect Pitch Us / Submit Deck / Apply form
+          const pitchInfo = await detectPitchFormForSite(origin, pages);
+          if (onlyWithPitchForm && !pitchInfo.hasPitchForm) {
+            return;
+          }
+
+          // Skip non-investor SaaS/corporate sites that lack VC/angel keywords and pitch forms
+          const combinedSiteText = pages
+            .slice(0, 4)
+            .map((p) => (p.html ? cheerio.load(p.html)("title, h1, h2, meta[name='description']").text() : ""))
+            .join(" ");
+          if (!pitchInfo.hasPitchForm && allMembers.length === 0 && !INVESTOR_SITE_KEYWORDS.test(combinedSiteText)) {
+            return;
+          }
+
+          const ruleMeta = extractMetadataFromPages(pages, origin, {
+            investorType: config.investorTypes?.[0] || "VC Firm",
+            stages: stageStr,
+            sectors: sectorStr,
+          });
+
+          const uniqueMembers = new Map<string, (typeof allMembers)[number]>();
+          for (const m of allMembers) {
+            const key = m.name.toLowerCase();
+            const prev = uniqueMembers.get(key);
+            if (!prev || (!prev.linkedinUrl && m.linkedinUrl) || (!prev.email && m.email)) {
+              uniqueMembers.set(key, m);
+            }
+          }
+
+          if (uniqueMembers.size > 0) {
+            for (const m of Array.from(uniqueMembers.values())) {
+              if (cancelledSessions.has(sessionId) || state.leadsCount >= targetVolume) break;
+
+              const leadId = await insertLeadRecord(
+                {
+                  sessionId,
+                  userId,
+                  sourceType: "web_investors",
+                  niche: meta.niche,
+                  city: meta.city,
+                  country: meta.country,
+                  name: m.name,
+                  phone: ruleMeta.phone,
+                  website: origin,
+                  rating: null,
+                  reviewsCount: null,
+                  address: firmName,
+                  email: null,
+                  emailVerified: 0,
+                  emailSource: null,
+                  emailStatus: null,
+                  mapsUrl: null,
+                  pitchFormUrl: pitchInfo.pitchFormUrl,
+                  hasPitchForm: pitchInfo.hasPitchForm ? 1 : 0,
+                  roleTitle: m.roleTitle || "Investor / Partner",
+                  firmName,
+                  linkedinUrl: m.linkedinUrl || ruleMeta.linkedinUrl,
+                  twitterUrl: ruleMeta.twitterUrl,
+                  crunchbaseUrl: ruleMeta.crunchbaseUrl,
+                  angellistUrl: ruleMeta.angellistUrl,
+                  investorType: ruleMeta.investorType,
+                  stages: ruleMeta.stages,
+                  sectors: ruleMeta.sectors,
+                  checkSize: ruleMeta.checkSize,
+                  bio: pitchInfo.formKind ? `[${pitchInfo.formKind}] ${description ?? ""}`.trim() : description,
+                },
+                sessionId,
+                state,
+                globalSeen,
+              );
+
+              if (!leadId) continue;
+
+              if (m.email) {
+                const knownEmail = m.email;
+                emailLimit(async () => {
+                  const check = await verifyEmailAddress(knownEmail, { smtpCheck: verifySmtp });
+                  await updateLeadEmail(leadId, sessionId, state, knownEmail, check.valid, "team_page", check.status);
+                }).catch(() => {});
+              } else {
+                emailLimit(async () => {
+                  const emailRes = await withTimeout(
+                    findEmailForPerson({
+                      websiteUrl: origin,
+                      firstName: m.firstName,
+                      lastName: m.lastName,
+                      allowPatternFallback: includeEmailPatterns,
+                      verifySmtp,
+                    }),
+                    16_000,
+                    null,
+                  );
+                  if (emailRes) {
+                    await updateLeadEmail(
+                      leadId,
+                      sessionId,
+                      state,
+                      emailRes.email,
+                      emailRes.verified,
+                      emailRes.source,
+                      emailRes.emailStatus,
+                    );
+                  }
+                }).catch(() => {});
+              }
+            }
+          } else {
+            const bestSiteEmail =
+              Array.from(siteEmails).find((e) => /^(pitch|deals|invest|founders|submit|hello|contact|info)@/i.test(e)) ||
+              Array.from(siteEmails)[0] ||
+              null;
+
+            // Skip firms with neither an email nor a pitch form
+            if (!bestSiteEmail && !pitchInfo.hasPitchForm) return;
+
+            const leadId = await insertLeadRecord(
+              {
+                sessionId,
+                userId,
+                sourceType: "web_investors",
+                niche: meta.niche,
+                city: meta.city,
+                country: meta.country,
+                name: firmName,
+                phone: ruleMeta.phone,
+                website: origin,
+                rating: null,
+                reviewsCount: null,
+                address: firmName,
+                email: null,
+                emailVerified: 0,
+                emailSource: null,
+                emailStatus: null,
+                mapsUrl: null,
+                pitchFormUrl: pitchInfo.pitchFormUrl,
+                hasPitchForm: pitchInfo.hasPitchForm ? 1 : 0,
+                roleTitle: pitchInfo.formKind ? `${ruleMeta.investorType} (${pitchInfo.formKind})` : ruleMeta.investorType,
+                firmName,
+                linkedinUrl: ruleMeta.linkedinUrl,
+                twitterUrl: ruleMeta.twitterUrl,
+                crunchbaseUrl: ruleMeta.crunchbaseUrl,
+                angellistUrl: ruleMeta.angellistUrl,
+                investorType: ruleMeta.investorType,
+                stages: ruleMeta.stages,
+                sectors: ruleMeta.sectors,
+                checkSize: ruleMeta.checkSize,
+                bio: description,
+              },
+              sessionId,
+              state,
+              globalSeen,
+            );
+
+            if (leadId && bestSiteEmail) {
+              emailLimit(async () => {
+                const check = await verifyEmailAddress(bestSiteEmail, { smtpCheck: verifySmtp });
+                await updateLeadEmail(leadId, sessionId, state, bestSiteEmail, check.valid, "website_scraped", check.status);
+              }).catch(() => {});
+            }
+          }
+        }),
+      ),
+    );
+
+    const drainStart = Date.now();
+    while (emailLimit.pendingCount > 0 || emailLimit.activeCount > 0) {
+      if (Date.now() - drainStart > 300_000 || cancelledSessions.has(sessionId)) break;
+      await sleep(1_000);
+    }
+
+    await finalizeSession(sessionId, state);
+    console.log(`[web-investors] session=${sessionId} completed | leads=${state.leadsCount} | emails=${state.emailCount}`);
+  } catch (err: any) {
+    console.error(`[web-investors] session=${sessionId} FAILED:`, err?.message);
+    await finalizeSession(sessionId, state, err?.message ?? "Web investor scrape failed");
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+  }
+}

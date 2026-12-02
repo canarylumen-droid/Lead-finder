@@ -1,5 +1,7 @@
+import "dotenv/config";
 import express, { type Request, Response, NextFunction } from "express";
 import { createServer } from "http";
+import { ensureSchema } from "./db.js";
 import { router } from "./routes.js";
 import { smtpRouter } from "./smtp-routes.js";
 import { mailcowRouter } from "./mailcow-routes.js";
@@ -44,6 +46,7 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 (async () => {
+  await ensureSchema();
   setupWebSocketServer(httpServer);
 
   // Start SMTP relay multiplexer on port 2525

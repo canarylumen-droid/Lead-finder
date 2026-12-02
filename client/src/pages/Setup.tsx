@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import type { User } from "../App";
 import { COUNTRY_CITIES, ALL_COUNTRIES, getDefaultCities } from "../lib/locationData";
 
@@ -9,36 +9,163 @@ interface Props {
   onGoToDashboard: () => void;
 }
 
-const VOLUME_PRESETS = [100, 500, 1_000, 5_000, 10_000, 50_000];
+type SourceType = "web_investors" | "nfx_signal" | "linkedin_xray" | "vc_websites" | "google_maps";
+
+interface NfxListItem {
+  slug: string;
+  title: string;
+  url: string;
+}
+
+const SOURCE_OPTIONS: Array<{
+  id: SourceType;
+  title: string;
+  badge: string;
+  desc: string;
+}> = [
+  {
+    id: "web_investors",
+    title: "Web-Wide Investors & Pitch Us",
+    badge: "No AI Needed",
+    desc: "Scans the open web for VCs, angels & funds, extracts partner & pitch emails, checks SMTP/MX, and detects Pitch Us forms.",
+  },
+  {
+    id: "nfx_signal",
+    title: "NFX Signal (VCs & Angels)",
+    badge: "359+ Lists",
+    desc: "Scrapes investor profiles, check sizes, stages, sectors, LinkedIn URLs, Pitch Us forms & firm emails from signal.nfx.com.",
+  },
+  {
+    id: "linkedin_xray",
+    title: "LinkedIn X-Ray (Investors & B2B)",
+    badge: "People",
+    desc: "Finds public LinkedIn profiles by role, sector & city, resolves their firm website, Pitch Us form & work emails.",
+  },
+  {
+    id: "vc_websites",
+    title: "VC Firm Websites (Team & Pitch)",
+    badge: "Deep Crawl",
+    desc: "Crawls VC firm /team, /partners, /pitch & /contact pages for partner emails, LinkedIn links & application forms.",
+  },
+  {
+    id: "google_maps",
+    title: "Local Businesses (Google Maps)",
+    badge: "Classic",
+    desc: "Scrapes local business listings from Google Maps and extracts verified emails from their websites.",
+  },
+];
+
+const VOLUME_PRESETS = [25, 100, 500, 1_000, 5_000, 10_000];
+const STAGE_PRESETS = ["Pre-Seed", "Seed", "Series A", "Series B+"];
+const INVESTOR_TYPE_PRESETS = [
+  "VC Firm",
+  "Angel Investor",
+  "Micro VC",
+  "Seed Fund",
+  "Family Office",
+  "Accelerator",
+  "Corporate VC",
+  "Syndicate",
+];
+const ROLE_PRESETS = [
+  "General Partner",
+  "Managing Partner",
+  "Angel Investor",
+  "Venture Partner",
+  "Principal",
+  "Founder",
+  "Head of Investments",
+];
+const SECTOR_PRESETS = ["AI", "SaaS", "Fintech", "B2B", "Healthcare", "Climate", "Crypto", "Consumer"];
 
 export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: Props) {
-  const [step, setStep]             = useState(1);
-  const [nichesRaw, setNichesRaw]   = useState("");
-  const [targetVolume, setTargetVolume] = useState(500);
+  const [step, setStep] = useState(1);
+  const [sourceType, setSourceType] = useState<SourceType>("web_investors");
+
+  // Shared / Niche inputs
+  const [nichesRaw, setNichesRaw] = useState("");
+  const [targetVolume, setTargetVolume] = useState(100);
+
+  // NFX Signal specific
+  const [nfxLists, setNfxLists] = useState<NfxListItem[]>([]);
+  const [nfxListSearch, setNfxListSearch] = useState("");
+  const [selectedNfxSlugs, setSelectedNfxSlugs] = useState<string[]>([]);
+  const [selectedStages, setSelectedStages] = useState<string[]>(["Pre-Seed", "Seed"]);
+  const [selectedInvestorTypes, setSelectedInvestorTypes] = useState<string[]>(["VC Firm", "Angel Investor", "Seed Fund"]);
+  const [aiConfigured, setAiConfigured] = useState(false);
+
+  // LinkedIn X-Ray specific
+  const [selectedRoles, setSelectedRoles] = useState<string[]>(["General Partner", "Angel Investor"]);
+  const [customRolesRaw, setCustomRolesRaw] = useState("");
+
+  // VC Websites specific
+  const [firmUrlsRaw, setFirmUrlsRaw] = useState("");
+
+  // Locations
   const [countrySearch, setCountrySearch] = useState("");
   const [selectedCountries, setSelectedCountries] = useState<string[]>([]);
-  const [citySelection, setCitySelection]   = useState<Record<string, string[]>>({});
+  const [citySelection, setCitySelection] = useState<Record<string, string[]>>({});
   const [expandedCountry, setExpandedCountry] = useState<string | null>(null);
-  const [citySearch, setCitySearch]           = useState<Record<string, string>>({});
+  const [citySearch, setCitySearch] = useState<Record<string, string>>({});
+
+  // Settings
   const [maxReviews, setMaxReviews] = useState(40);
   const [includePhone, setIncludePhone] = useState(true);
-  const [launching, setLaunching]   = useState(false);
-  const [toast, setToast]           = useState<{ msg: string; err?: boolean } | null>(null);
+  const [includeEmailPatterns, setIncludeEmailPatterns] = useState(true);
+  const [onlyWithPitchForm, setOnlyWithPitchForm] = useState(false);
+  const [verifySmtp, setVerifySmtp] = useState(true);
+  const [aiEnrich, setAiEnrich] = useState(false);
+
+  const [launching, setLaunching] = useState(false);
+  const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
 
   const showToast = (msg: string, err = false) => {
     setToast({ msg, err });
     setTimeout(() => setToast(null), 3500);
   };
 
-  const niches = nichesRaw.split(",").map((n) => n.trim()).filter(Boolean);
+  useEffect(() => {
+    fetch("/api/scraper/meta")
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d.nfxLists)) setNfxLists(d.nfxLists);
+        setAiConfigured(Boolean(d.aiConfigured));
+      })
+      .catch(() => {});
+  }, []);
+
+  const niches = useMemo(
+    () => nichesRaw.split(",").map((n) => n.trim()).filter(Boolean),
+    [nichesRaw],
+  );
+
+  const roles = useMemo(() => {
+    const custom = customRolesRaw.split(",").map((r) => r.trim()).filter(Boolean);
+    return Array.from(new Set([...selectedRoles, ...custom]));
+  }, [selectedRoles, customRolesRaw]);
+
+  const firmUrls = useMemo(
+    () => firmUrlsRaw.split(/[\n,]+/).map((u) => u.trim()).filter(Boolean),
+    [firmUrlsRaw],
+  );
+
   const allSelectedCities = Object.values(citySelection).flat();
   const cityCountryMap: Record<string, string> = {};
-  for (const [country, cities] of Object.entries(citySelection))
+  for (const [country, cities] of Object.entries(citySelection)) {
     cities.forEach((c) => { cityCountryMap[c] = country; });
+  }
 
   const filteredCountries = ALL_COUNTRIES.filter((c) =>
     c.toLowerCase().includes(countrySearch.toLowerCase()),
   );
+
+  const filteredNfxLists = useMemo(() => {
+    const q = nfxListSearch.trim().toLowerCase();
+    const base = q
+      ? nfxLists.filter((l) => l.title.toLowerCase().includes(q) || l.slug.toLowerCase().includes(q))
+      : nfxLists;
+    return base.slice(0, 60);
+  }, [nfxLists, nfxListSearch]);
 
   const toggleCountry = useCallback((country: string) => {
     setSelectedCountries((prev) => {
@@ -60,19 +187,75 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
     });
   }, []);
 
+  const toggleItem = (list: string[], setList: (v: string[]) => void, item: string) => {
+    setList(list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+  };
+
+  const addQuickNiche = (tag: string) => {
+    const cur = nichesRaw.split(",").map((s) => s.trim()).filter(Boolean);
+    if (cur.some((c) => c.toLowerCase() === tag.toLowerCase())) return;
+    setNichesRaw([...cur, tag].join(", "));
+  };
+
+  const validateStep1 = (): string | null => {
+    if (sourceType === "google_maps" && !niches.length) {
+      return "Add at least one business niche";
+    }
+    if (sourceType === "web_investors" && !niches.length && !selectedStages.length && !selectedInvestorTypes.length) {
+      return "Pick at least one investor type, sector, or stage";
+    }
+    if (sourceType === "nfx_signal" && !niches.length && !selectedNfxSlugs.length && !selectedStages.length && !selectedInvestorTypes.length) {
+      return "Pick at least one sector, stage, investor type, or NFX list";
+    }
+    if (sourceType === "linkedin_xray" && !niches.length && !roles.length && !selectedInvestorTypes.length) {
+      return "Enter keywords or select at least one role";
+    }
+    if (sourceType === "vc_websites" && !niches.length && !firmUrls.length && !selectedInvestorTypes.length) {
+      return "Enter VC firm URLs, investor types, or search keywords";
+    }
+    return null;
+  };
+
   const launch = async () => {
-    if (!niches.length) { showToast("Add at least one niche", true); return; }
-    if (!allSelectedCities.length) { showToast("Select at least one city", true); return; }
+    const err1 = validateStep1();
+    if (err1) { showToast(err1, true); setStep(1); return; }
+    if (sourceType === "google_maps" && !allSelectedCities.length) {
+      showToast("Select at least one city for Google Maps", true);
+      setStep(2);
+      return;
+    }
+
     setLaunching(true);
     try {
       const res = await fetch("/api/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-user-id": String(user.id) },
-        body: JSON.stringify({ niches, cities: allSelectedCities, countries: selectedCountries, cityCountryMap, maxReviews, targetVolume, includePhone: includePhone ? 1 : 0 }),
+        body: JSON.stringify({
+          sourceType,
+          niches,
+          cities: allSelectedCities,
+          countries: selectedCountries,
+          cityCountryMap,
+          maxReviews,
+          targetVolume,
+          includePhone: includePhone ? 1 : 0,
+          nfxListSlugs: selectedNfxSlugs,
+          firmUrls,
+          stages: selectedStages,
+          roles,
+          investorTypes: selectedInvestorTypes,
+          includeEmailPatterns,
+          onlyWithPitchForm,
+          verifySmtp,
+          aiEnrich,
+        }),
       });
-      if (!res.ok) { const e = await res.json(); throw new Error(e.message || "Launch failed"); }
+      if (!res.ok) {
+        const e = await res.json();
+        throw new Error(e.message || "Launch failed");
+      }
       showToast("Scrape launched!");
-      setTimeout(onLaunched, 800);
+      setTimeout(onLaunched, 700);
     } catch (e: any) {
       showToast(e.message, true);
     } finally {
@@ -83,10 +266,10 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
   const inputCls = "w-full px-3.5 py-2.5 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-500 text-sm focus:outline-none focus:ring-2 focus:ring-green-500/40 focus:border-green-500/60 transition";
   const btnPrimary = "w-full py-2.5 bg-green-600 hover:bg-green-700 text-white font-semibold rounded-lg text-sm transition disabled:opacity-50 disabled:cursor-not-allowed";
   const card = "bg-gray-900 rounded-xl border border-gray-800 p-5";
+  const isInvestorMode = sourceType !== "google_maps";
 
   return (
     <div className="min-h-screen bg-gray-950 text-gray-100">
-      {/* Toast */}
       {toast && (
         <div className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-sm font-medium shadow-xl border ${
           toast.err ? "bg-red-500/20 border-red-500/40 text-red-300" : "bg-green-500/20 border-green-500/40 text-green-300"}`}>
@@ -94,16 +277,14 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
         </div>
       )}
 
-      {/* Header */}
       <header className="sticky top-0 z-40 bg-gray-900 border-b border-gray-800 px-3 py-2.5">
         <div className="max-w-3xl mx-auto flex items-center gap-2.5">
           <div className="w-7 h-7 bg-green-500 rounded-lg flex items-center justify-center shrink-0">
             <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
           </div>
-          <span className="font-bold text-white text-sm hidden sm:block">Lead Finder</span>
+          <span className="font-bold text-white text-sm">New Lead Scrape</span>
           <div className="ml-auto flex items-center gap-1.5">
             <span className="text-gray-500 text-xs hidden lg:block truncate max-w-[160px]">{user.email}</span>
             <button onClick={onGoToDashboard} className="px-2.5 py-1 text-xs text-gray-400 hover:text-white bg-gray-800 hover:bg-gray-700 rounded-lg border border-gray-700 transition">
@@ -116,13 +297,12 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
         </div>
       </header>
 
-      {/* Step tabs */}
       <div className="bg-gray-900 border-b border-gray-800">
         <div className="max-w-3xl mx-auto px-3 flex">
           {([
-            { n: 1, label: "Niches & Goal" },
-            { n: 2, label: "Locations" },
-            { n: 3, label: "Settings" },
+            { n: 1, label: "Source & Targets" },
+            { n: 2, label: isInvestorMode ? "Locations (Optional)" : "Locations" },
+            { n: 3, label: "Settings & Launch" },
           ] as const).map(({ n, label }) => (
             <button key={n} onClick={() => setStep(n)} data-testid={`tab-step-${n}`}
               className={`px-4 py-3 text-xs font-medium border-b-2 transition-colors ${
@@ -139,27 +319,311 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
         {/* ── STEP 1 ── */}
         {step === 1 && (
           <div className="space-y-5">
-            <div className={card + " space-y-5"}>
-              <h2 className="text-sm font-semibold text-white">What niches to scrape?</h2>
-              <div className="space-y-1.5">
-                <label className="text-xs text-gray-400">Niches <span className="text-gray-600">(comma-separated, as many as you want)</span></label>
-                <textarea data-testid="input-niches"
-                  placeholder="plumbers, electricians, HVAC companies, dentists, roofers, landscaping, ..."
-                  value={nichesRaw} onChange={(e) => setNichesRaw(e.target.value)} rows={3}
-                  className="w-full px-3.5 py-2.5 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-500 text-sm focus:outline-none focus:ring-2 focus:ring-green-500/40 resize-none transition" />
-                {niches.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-1">
-                    {niches.map((n) => (
-                      <span key={n} className="px-2 py-0.5 bg-green-500/20 text-green-300 border border-green-500/30 rounded text-xs">{n}</span>
-                    ))}
-                  </div>
-                )}
+            {/* Source Picker */}
+            <div className={card + " space-y-3"}>
+              <h2 className="text-sm font-semibold text-white">1. Choose Lead Source</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {SOURCE_OPTIONS.map((opt) => {
+                  const active = sourceType === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`source-${opt.id}`}
+                      onClick={() => setSourceType(opt.id)}
+                      className={`text-left p-3.5 rounded-xl border transition ${
+                        active
+                          ? "bg-green-500/12 border-green-500/50 ring-1 ring-green-500/30"
+                          : "bg-gray-800/60 border-gray-700/80 hover:border-gray-600"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className={`text-xs font-semibold ${active ? "text-green-300" : "text-white"}`}>
+                          {opt.title}
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                          active ? "bg-green-500/20 text-green-300" : "bg-gray-700 text-gray-400"
+                        }`}>
+                          {opt.badge}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-gray-400 leading-relaxed">{opt.desc}</p>
+                    </button>
+                  );
+                })}
               </div>
-              <div className="space-y-2">
-                <label className="text-xs text-gray-400">Target leads <span className="text-gray-600">(split equally across all niches × cities)</span></label>
+            </div>
+
+            {/* Source-specific target configuration */}
+            <div className={card + " space-y-5"}>
+              {(sourceType === "web_investors" || sourceType === "nfx_signal" || sourceType === "vc_websites") && (
+                <div className="space-y-2">
+                  <label className="text-xs font-medium text-gray-300">Investor Types</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {INVESTOR_TYPE_PRESETS.map((tp) => {
+                      const sel = selectedInvestorTypes.includes(tp);
+                      return (
+                        <button
+                          key={tp}
+                          type="button"
+                          onClick={() => toggleItem(selectedInvestorTypes, setSelectedInvestorTypes, tp)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+                            sel ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                          }`}
+                        >
+                          {tp}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {sourceType === "web_investors" && (
+                <>
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-gray-300">Target Funding Stages</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {STAGE_PRESETS.map((st) => {
+                        const sel = selectedStages.includes(st);
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => toggleItem(selectedStages, setSelectedStages, st)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+                              sel ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-gray-300">
+                      Sectors / Investor Focus <span className="text-gray-500">(comma-separated)</span>
+                    </label>
+                    <div className="flex flex-wrap gap-1 mb-1">
+                      {SECTOR_PRESETS.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => addQuickNiche(tag)}
+                          className="px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded text-[11px] transition"
+                        >
+                          + {tag}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      data-testid="input-niches"
+                      placeholder="AI, SaaS, Fintech, B2B, Biotech, Climate..."
+                      value={nichesRaw}
+                      onChange={(e) => setNichesRaw(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+                </>
+              )}
+
+              {sourceType === "nfx_signal" && (
+                <>
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-gray-300">Investment Stages</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {STAGE_PRESETS.map((st) => {
+                        const sel = selectedStages.includes(st);
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => toggleItem(selectedStages, setSelectedStages, st)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+                              sel ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-gray-300">
+                      Sectors / Keywords <span className="text-gray-500">(comma-separated)</span>
+                    </label>
+                    <div className="flex flex-wrap gap-1 mb-1">
+                      {SECTOR_PRESETS.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => addQuickNiche(tag)}
+                          className="px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded text-[11px] transition"
+                        >
+                          + {tag}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      data-testid="input-niches"
+                      placeholder="AI, SaaS, Fintech, ClimateTech, B2B..."
+                      value={nichesRaw}
+                      onChange={(e) => setNichesRaw(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t border-gray-800">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-medium text-gray-300">
+                        Specific NFX Signal Lists <span className="text-gray-500">({nfxLists.length} available)</span>
+                      </label>
+                      {selectedNfxSlugs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedNfxSlugs([])}
+                          className="text-[11px] text-gray-400 hover:text-white underline"
+                        >
+                          Clear ({selectedNfxSlugs.length})
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      placeholder="Filter NFX lists (e.g. ai, fintech, marketplaces, pre-seed)..."
+                      value={nfxListSearch}
+                      onChange={(e) => setNfxListSearch(e.target.value)}
+                      className={inputCls + " py-2 text-xs"}
+                    />
+                    <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto pr-1">
+                      {filteredNfxLists.map((l) => {
+                        const sel = selectedNfxSlugs.includes(l.slug);
+                        return (
+                          <button
+                            key={l.slug}
+                            type="button"
+                            onClick={() => toggleItem(selectedNfxSlugs, setSelectedNfxSlugs, l.slug)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] border transition ${
+                              sel ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                            }`}
+                          >
+                            {l.title}
+                          </button>
+                        );
+                      })}
+                      {nfxLists.length === 0 && (
+                        <p className="text-xs text-gray-500 py-2">Loading NFX Signal lists (or match automatically by sectors & stages above)…</p>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {sourceType === "linkedin_xray" && (
+                <>
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-gray-300">Target Roles / Titles</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ROLE_PRESETS.map((r) => {
+                        const sel = selectedRoles.includes(r);
+                        return (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => toggleItem(selectedRoles, setSelectedRoles, r)}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
+                              sel ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                            }`}
+                          >
+                            {r}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      placeholder="Custom roles (comma-separated, e.g. Seed Investor, Family Office, VP Engineering)"
+                      value={customRolesRaw}
+                      onChange={(e) => setCustomRolesRaw(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-gray-300">
+                      Industries / Keywords <span className="text-gray-500">(comma-separated)</span>
+                    </label>
+                    <textarea
+                      data-testid="input-niches"
+                      placeholder="Venture Capital, Seed Stage, AI Startups, Fintech, B2B SaaS..."
+                      value={nichesRaw}
+                      onChange={(e) => setNichesRaw(e.target.value)}
+                      rows={2}
+                      className={inputCls + " resize-none"}
+                    />
+                  </div>
+                </>
+              )}
+
+              {sourceType === "vc_websites" && (
+                <>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-gray-300">
+                      VC Firm URLs / Domains <span className="text-gray-500">(optional, one per line or comma-separated)</span>
+                    </label>
+                    <textarea
+                      placeholder={"nfx.com\nfirstround.com\na16z.com\nkhoslaventures.com"}
+                      value={firmUrlsRaw}
+                      onChange={(e) => setFirmUrlsRaw(e.target.value)}
+                      rows={4}
+                      className={inputCls + " font-mono text-xs resize-none"}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-gray-300">
+                      Or Auto-Discover VC Firms by Sector / Thesis <span className="text-gray-500">(comma-separated)</span>
+                    </label>
+                    <input
+                      data-testid="input-niches"
+                      placeholder="AI seed fund, fintech venture capital, climate tech VC..."
+                      value={nichesRaw}
+                      onChange={(e) => setNichesRaw(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+                </>
+              )}
+
+              {sourceType === "google_maps" && (
+                <div className="space-y-1.5">
+                  <h2 className="text-sm font-semibold text-white">What business niches to scrape?</h2>
+                  <label className="text-xs text-gray-400">Niches <span className="text-gray-600">(comma-separated)</span></label>
+                  <textarea
+                    data-testid="input-niches"
+                    placeholder="plumbers, electricians, HVAC companies, dentists, roofers, landscaping, ..."
+                    value={nichesRaw}
+                    onChange={(e) => setNichesRaw(e.target.value)}
+                    rows={3}
+                    className={inputCls + " resize-none"}
+                  />
+                  {niches.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {niches.map((n) => (
+                        <span key={n} className="px-2 py-0.5 bg-green-500/20 text-green-300 border border-green-500/30 rounded text-xs">{n}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Target Volume */}
+              <div className="space-y-2 pt-2 border-t border-gray-800">
+                <label className="text-xs text-gray-400">Target leads</label>
                 <div className="flex flex-wrap gap-1.5 mb-2">
                   {VOLUME_PRESETS.map((v) => (
-                    <button key={v} data-testid={`preset-${v}`} onClick={() => setTargetVolume(v)}
+                    <button key={v} type="button" data-testid={`preset-${v}`} onClick={() => setTargetVolume(v)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${targetVolume === v
                         ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"}`}>
                       {v.toLocaleString()}
@@ -171,11 +635,17 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                   className={inputCls + " w-36"} />
               </div>
             </div>
-            <button data-testid="btn-next-1" onClick={() => {
-              if (!niches.length) { showToast("Add at least one niche", true); return; }
-              setStep(2);
-            }} className={btnPrimary}>
-              Continue to Locations →
+
+            <button
+              data-testid="btn-next-1"
+              onClick={() => {
+                const err = validateStep1();
+                if (err) { showToast(err, true); return; }
+                setStep(2);
+              }}
+              className={btnPrimary}
+            >
+              {isInvestorMode ? "Continue to Locations (Optional) →" : "Continue to Locations →"}
             </button>
           </div>
         )}
@@ -183,6 +653,21 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
         {/* ── STEP 2 ── */}
         {step === 2 && (
           <div className="space-y-4">
+            {isInvestorMode && (
+              <div className="bg-blue-500/10 border border-blue-500/25 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-blue-200">
+                  Location filtering is optional for <strong>{SOURCE_OPTIONS.find((s) => s.id === sourceType)?.title}</strong>. Leave empty to search globally.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium rounded-lg transition"
+                >
+                  Search Globally →
+                </button>
+              </div>
+            )}
+
             <div className={card + " space-y-3"}>
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-white">Select Countries</h2>
@@ -204,7 +689,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                 {filteredCountries.map((country) => {
                   const sel = selectedCountries.includes(country);
                   return (
-                    <button key={country} data-testid={`btn-country-${country}`} onClick={() => toggleCountry(country)}
+                    <button key={country} type="button" data-testid={`btn-country-${country}`} onClick={() => toggleCountry(country)}
                       className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${sel
                         ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"}`}>
                       {sel && (
@@ -227,11 +712,11 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                 </div>
                 {selectedCountries.map((country) => {
                   const allCities = COUNTRY_CITIES[country] ?? [];
-                  const selected  = citySelection[country] ?? [];
-                  const open      = expandedCountry === country;
+                  const selected = citySelection[country] ?? [];
+                  const open = expandedCountry === country;
                   return (
                     <div key={country} className="bg-gray-900 rounded-xl border border-gray-800 overflow-hidden">
-                      <button data-testid={`btn-expand-${country}`} onClick={() => setExpandedCountry(open ? null : country)}
+                      <button type="button" data-testid={`btn-expand-${country}`} onClick={() => setExpandedCountry(open ? null : country)}
                         className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-800/50 transition-colors">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-semibold text-white">{country}</span>
@@ -246,73 +731,39 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                       </button>
                       {open && (
                         <div className="border-t border-gray-800 px-4 pb-4 pt-3 space-y-3">
-                          {/* City search within this country */}
                           <div className="relative">
-                            <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                            </svg>
                             <input
                               data-testid={`input-city-search-${country}`}
                               placeholder={`Search cities in ${country}…`}
                               value={citySearch[country] ?? ""}
                               onChange={(e) => setCitySearch((p) => ({ ...p, [country]: e.target.value }))}
-                              className="w-full pl-7 pr-7 py-1.5 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-600 text-xs focus:outline-none focus:ring-2 focus:ring-green-500/40 transition"
+                              className="w-full px-3 py-1.5 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-600 text-xs focus:outline-none focus:ring-2 focus:ring-green-500/40 transition"
                             />
-                            {citySearch[country] && (
-                              <button
-                                onClick={() => setCitySearch((p) => ({ ...p, [country]: "" }))}
-                                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300"
-                              >
-                                <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                </svg>
-                              </button>
-                            )}
                           </div>
                           <div className="flex items-center gap-3 text-xs">
-                            <button onClick={() => setCitySelection((p) => ({ ...p, [country]: [...allCities] }))}
+                            <button type="button" onClick={() => setCitySelection((p) => ({ ...p, [country]: [...allCities] }))}
                               className="text-green-400 hover:text-green-300 underline underline-offset-2">All {allCities.length}</button>
                             <span className="text-gray-700">·</span>
-                            <button onClick={() => setCitySelection((p) => ({ ...p, [country]: getDefaultCities(country) }))}
+                            <button type="button" onClick={() => setCitySelection((p) => ({ ...p, [country]: getDefaultCities(country) }))}
                               className="text-blue-400 hover:text-blue-300 underline underline-offset-2">Top 30</button>
                             <span className="text-gray-700">·</span>
-                            <button onClick={() => setCitySelection((p) => ({ ...p, [country]: [] }))}
+                            <button type="button" onClick={() => setCitySelection((p) => ({ ...p, [country]: [] }))}
                               className="text-gray-500 hover:text-gray-400 underline underline-offset-2">None</button>
-                            {citySearch[country] && (
-                              <>
-                                <span className="text-gray-700">·</span>
-                                <span className="text-gray-500">
-                                  {allCities.filter((c) => c.toLowerCase().includes((citySearch[country] ?? "").toLowerCase())).length} matches
-                                </span>
-                              </>
-                            )}
                           </div>
                           <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 max-h-64 overflow-y-auto">
                             {allCities
-                              .filter((c) =>
-                                !citySearch[country] ||
-                                c.toLowerCase().includes(citySearch[country].toLowerCase()),
-                              )
+                              .filter((c) => !citySearch[country] || c.toLowerCase().includes(citySearch[country].toLowerCase()))
                               .map((city) => {
                                 const checked = selected.includes(city);
                                 return (
-                                  <label key={city} data-testid={`city-${city.replace(/[^a-z0-9]/gi, "_")}`}
-                                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg cursor-pointer text-xs select-none transition ${
-                                      checked ? "bg-green-500/10 text-green-300" : "text-gray-400 hover:bg-gray-800"}`}>
+                                  <label key={city} className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg cursor-pointer text-xs select-none transition ${
+                                    checked ? "bg-green-500/10 text-green-300" : "text-gray-400 hover:bg-gray-800"}`}>
                                     <input type="checkbox" checked={checked} onChange={() => toggleCity(country, city)}
                                       className="w-3 h-3 accent-green-500 shrink-0" />
                                     <span className="truncate">{city}</span>
                                   </label>
                                 );
                               })}
-                            {allCities.filter((c) =>
-                              !citySearch[country] ||
-                              c.toLowerCase().includes(citySearch[country].toLowerCase()),
-                            ).length === 0 && (
-                              <p className="col-span-3 text-center text-gray-600 text-xs py-4">
-                                No cities matching &ldquo;{citySearch[country]}&rdquo;
-                              </p>
-                            )}
                           </div>
                         </div>
                       )}
@@ -321,14 +772,14 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                 })}
               </div>
             )}
-            {selectedCountries.length === 0 && (
-              <p className="text-center text-gray-600 text-sm py-8">Select a country above — its cities will appear here</p>
-            )}
 
             <div className="flex gap-3">
-              <button onClick={() => setStep(1)} className="flex-1 py-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 font-medium rounded-lg text-sm border border-gray-700 transition">Back</button>
-              <button data-testid="btn-next-2" onClick={() => {
-                if (!allSelectedCities.length) { showToast("Select at least one city", true); return; }
+              <button type="button" onClick={() => setStep(1)} className="flex-1 py-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 font-medium rounded-lg text-sm border border-gray-700 transition">Back</button>
+              <button type="button" data-testid="btn-next-2" onClick={() => {
+                if (sourceType === "google_maps" && !allSelectedCities.length) {
+                  showToast("Select at least one city", true);
+                  return;
+                }
                 setStep(3);
               }} className="flex-1 py-2.5 bg-green-600 hover:bg-green-700 text-white font-semibold rounded-lg text-sm transition">
                 Continue to Settings →
@@ -343,74 +794,136 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
             <div className={card + " space-y-5"}>
               <h2 className="text-sm font-semibold text-white">Scraping Settings</h2>
 
-              {/* Max reviews */}
-              <div className="space-y-2">
-                <label className="text-xs text-gray-300 font-medium">Max Reviews Filter</label>
-                <div className="flex items-start gap-3">
-                  <input data-testid="input-max-reviews" type="number" min={0} max={100000} value={maxReviews}
-                    onChange={(e) => setMaxReviews(Math.max(0, parseInt(e.target.value) || 0))}
-                    className={inputCls + " w-28 shrink-0"} />
-                  <p className="text-xs text-gray-500 leading-relaxed mt-1">
-                    Only scrapes businesses with{" "}
-                    <span className="text-gray-300">{maxReviews > 0 ? `≤ ${maxReviews} reviews` : "any number of reviews"}</span>.
-                    {" "}Low-review businesses are easier to close — less established competition.
-                  </p>
-                </div>
-                <div className="flex gap-1.5 flex-wrap">
-                  {[20, 40, 100, 0].map((v) => (
-                    <button key={v} onClick={() => setMaxReviews(v)} data-testid={`rev-${v}`}
-                      className={`px-2.5 py-1 rounded text-xs border transition ${maxReviews === v
-                        ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-500 border-gray-700 hover:border-gray-600"}`}>
-                      {v === 0 ? "No limit" : `≤ ${v} reviews`}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {sourceType === "google_maps" ? (
+                <>
+                  <div className="space-y-2">
+                    <label className="text-xs text-gray-300 font-medium">Max Reviews Filter</label>
+                    <div className="flex items-start gap-3">
+                      <input data-testid="input-max-reviews" type="number" min={0} max={100000} value={maxReviews}
+                        onChange={(e) => setMaxReviews(Math.max(0, parseInt(e.target.value) || 0))}
+                        className={inputCls + " w-28 shrink-0"} />
+                      <p className="text-xs text-gray-500 leading-relaxed mt-1">
+                        Only scrapes businesses with{" "}
+                        <span className="text-gray-300">{maxReviews > 0 ? `≤ ${maxReviews} reviews` : "any number of reviews"}</span>.
+                      </p>
+                    </div>
+                    <div className="flex gap-1.5 flex-wrap">
+                      {[20, 40, 100, 0].map((v) => (
+                        <button key={v} type="button" onClick={() => setMaxReviews(v)}
+                          className={`px-2.5 py-1 rounded text-xs border transition ${maxReviews === v
+                            ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-500 border-gray-700 hover:border-gray-600"}`}>
+                          {v === 0 ? "No limit" : `≤ ${v} reviews`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              {/* Phone toggle */}
-              <div className="flex items-center justify-between pt-4 border-t border-gray-800">
-                <div>
-                  <p className="text-sm font-medium text-white">Include Phone Numbers</p>
-                  <p className="text-xs text-gray-500 mt-0.5">Scraped directly from Google Maps listings.</p>
-                </div>
-                <button data-testid="switch-phone" onClick={() => setIncludePhone(!includePhone)}
-                  className={`relative w-10 h-6 rounded-full transition-colors ${includePhone ? "bg-green-500" : "bg-gray-700"}`}>
-                  <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${includePhone ? "translate-x-5" : "translate-x-1"}`} />
-                </button>
-              </div>
+                  <div className="flex items-center justify-between pt-4 border-t border-gray-800">
+                    <div>
+                      <p className="text-sm font-medium text-white">Include Phone Numbers</p>
+                      <p className="text-xs text-gray-500 mt-0.5">Scraped directly from Google Maps listings.</p>
+                    </div>
+                    <button type="button" data-testid="switch-phone" onClick={() => setIncludePhone(!includePhone)}
+                      className={`relative w-10 h-6 rounded-full transition-colors ${includePhone ? "bg-green-500" : "bg-gray-700"}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${includePhone ? "translate-x-5" : "translate-x-1"}`} />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-white">Only VCs With &ldquo;Pitch Us&rdquo; / Application Form</p>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        Checks each VC site for <code className="text-gray-300">/pitch</code>, <code className="text-gray-300">/apply</code>, Typeform, Airtable, Google Forms, DocSend, or Tally and filters to firms you can pitch directly.
+                      </p>
+                    </div>
+                    <button type="button" onClick={() => setOnlyWithPitchForm(!onlyWithPitchForm)}
+                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${onlyWithPitchForm ? "bg-green-500" : "bg-gray-700"}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${onlyWithPitchForm ? "translate-x-5" : "translate-x-1"}`} />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-4 border-t border-gray-800">
+                    <div>
+                      <p className="text-sm font-medium text-white">Check Emails via DNS MX + SMTP (No AI)</p>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        Verifies domain MX servers and runs an SMTP <code className="text-gray-300">RCPT TO</code> check (with catch-all detection &amp; safe MX fallback).
+                      </p>
+                    </div>
+                    <button type="button" onClick={() => setVerifySmtp(!verifySmtp)}
+                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${verifySmtp ? "bg-green-500" : "bg-gray-700"}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${verifySmtp ? "translate-x-5" : "translate-x-1"}`} />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-4 border-t border-gray-800">
+                    <div>
+                      <p className="text-sm font-medium text-white">Smart Email Pattern Fallback</p>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        If a partner email is not published on the firm&apos;s site, tests/derives{" "}
+                        <code className="text-gray-300">first.last@firm.com</code> when the domain has active MX mail servers.
+                      </p>
+                    </div>
+                    <button type="button" onClick={() => setIncludeEmailPatterns(!includeEmailPatterns)}
+                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${includeEmailPatterns ? "bg-green-500" : "bg-gray-700"}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${includeEmailPatterns ? "translate-x-5" : "translate-x-1"}`} />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-4 border-t border-gray-800">
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        Optional AI Profile Enrichment{" "}
+                        <span className={`ml-1.5 px-1.5 py-0.5 rounded text-[10px] ${aiConfigured ? "bg-green-500/20 text-green-300" : "bg-gray-800 text-gray-500"}`}>
+                          {aiConfigured ? "API Key Active" : "Not Needed / Off"}
+                        </span>
+                      </p>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        All scraping, pitch-form detection, and email checks work 100% without AI. Enable only if you want AI-rewritten thesis summaries.
+                      </p>
+                    </div>
+                    <button type="button" onClick={() => setAiEnrich(!aiEnrich)}
+                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${aiEnrich ? "bg-green-500" : "bg-gray-700"}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${aiEnrich ? "translate-x-5" : "translate-x-1"}`} />
+                    </button>
+                  </div>
+                </>
+              )}
 
               <div className="bg-blue-500/10 border border-blue-500/20 rounded-lg px-3 py-2.5 text-xs text-blue-300 leading-relaxed">
-                <strong>Email automatically searched for every lead</strong> — visits each business website, extracts the contact email (mailto links, schema.org, and page text), and validates it with a live DNS check.
+                <strong>Automatic Website & Team Email Discovery</strong> — resolves firm websites, scans <code className="text-blue-200">/team</code>, <code className="text-blue-200">/partners</code> & <code className="text-blue-200">/contact</code> pages, prioritizes person-matching &amp; pitch emails, and checks MX records via DNS.
               </div>
             </div>
 
-            {/* Launch summary */}
             <div className={card}>
               <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Launch Summary</h3>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-y-3 gap-x-4 text-sm">
                 {[
-                  ["Niches", niches.length],
+                  ["Source", SOURCE_OPTIONS.find((s) => s.id === sourceType)?.title ?? sourceType],
                   ["Target", targetVolume.toLocaleString()],
-                  ["Countries", selectedCountries.length],
-                  ["Cities", allSelectedCities.length],
-                  ["Max Reviews", maxReviews === 0 ? "No limit" : `≤ ${maxReviews}`],
-                  ["Phone", includePhone ? "Included" : "Excluded"],
+                  ["Keywords / Lists", sourceType === "nfx_signal" && selectedNfxSlugs.length ? `${selectedNfxSlugs.length} lists` : (niches.length || roles.length || firmUrls.length || selectedInvestorTypes.length)],
+                  ["Locations", allSelectedCities.length ? `${allSelectedCities.length} cities` : "Global"],
+                  ...(sourceType === "google_maps"
+                    ? [["Max Reviews", maxReviews === 0 ? "No limit" : `≤ ${maxReviews}`]]
+                    : [
+                        ["Investor Types", selectedInvestorTypes.length ? selectedInvestorTypes.slice(0, 3).join(", ") : "Any"],
+                        ["Email Check", verifySmtp ? "DNS MX + SMTP (No AI)" : "DNS MX Only (No AI)"],
+                        ["Pitch Form Filter", onlyWithPitchForm ? "Only VCs with Pitch Us" : "All VCs"],
+                        ["Email Patterns", includeEmailPatterns ? "Enabled" : "Strict Scraped Only"],
+                      ]),
                 ].map(([label, value]) => (
                   <div key={label as string}>
                     <p className="text-gray-500 text-xs">{label}</p>
-                    <p className="text-white font-semibold">{value}</p>
+                    <p className="text-white font-semibold truncate">{value}</p>
                   </div>
                 ))}
               </div>
-              <p className="text-xs text-gray-700 mt-3 pt-3 border-t border-gray-800">
-                {niches.length} niches × {allSelectedCities.length} cities = {(niches.length * allSelectedCities.length).toLocaleString()} queries
-                · ~{Math.ceil(targetVolume / Math.max(niches.length * allSelectedCities.length, 1))} leads / query
-              </p>
             </div>
 
             <div className="flex gap-3">
-              <button onClick={() => setStep(2)} className="flex-1 py-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 font-medium rounded-lg text-sm border border-gray-700 transition">Back</button>
-              <button data-testid="btn-launch" onClick={launch} disabled={launching}
+              <button type="button" onClick={() => setStep(2)} className="flex-1 py-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 font-medium rounded-lg text-sm border border-gray-700 transition">Back</button>
+              <button type="button" data-testid="btn-launch" onClick={launch} disabled={launching}
                 className="flex-1 py-2.5 bg-green-600 hover:bg-green-700 text-white font-semibold rounded-lg text-sm transition disabled:opacity-50 disabled:cursor-not-allowed">
                 {launching ? "Launching…" : "🚀 Launch Scrape"}
               </button>

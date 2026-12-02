@@ -3,6 +3,7 @@ import type { User } from "../App";
 
 interface Session {
   id: number;
+  sourceType?: "google_maps" | "nfx_signal" | "linkedin_xray" | "vc_websites" | "web_investors";
   niches: string[];
   cities: string[];
   country: string;
@@ -20,6 +21,7 @@ interface Session {
 
 interface Lead {
   id: number;
+  sourceType?: string;
   niche: string;
   city: string;
   country: string;
@@ -31,8 +33,39 @@ interface Lead {
   address: string | null;
   email: string | null;
   emailVerified: number;
+  emailSource?: string | null;
+  emailStatus?: string | null;
+  pitchFormUrl?: string | null;
+  hasPitchForm?: number;
   mapsUrl: string | null;
+  roleTitle?: string | null;
+  firmName?: string | null;
+  linkedinUrl?: string | null;
+  twitterUrl?: string | null;
+  crunchbaseUrl?: string | null;
+  angellistUrl?: string | null;
+  investorType?: string | null;
+  stages?: string | null;
+  sectors?: string | null;
+  checkSize?: string | null;
+  fundSize?: string | null;
+  bio?: string | null;
 }
+
+const SOURCE_BADGES: Record<string, { label: string; cls: string }> = {
+  web_investors: { label: "Web Scan",   cls: "bg-cyan-500/20 text-cyan-300 border-cyan-500/30" },
+  nfx_signal:    { label: "NFX Signal", cls: "bg-purple-500/20 text-purple-300 border-purple-500/30" },
+  linkedin_xray: { label: "LinkedIn",   cls: "bg-sky-500/20 text-sky-300 border-sky-500/30" },
+  vc_websites:   { label: "VC Sites",   cls: "bg-amber-500/20 text-amber-300 border-amber-500/30" },
+  google_maps:   { label: "Maps",       cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" },
+};
+
+const EMAIL_STATUS_BADGES: Record<string, { label: string; cls: string; title: string }> = {
+  smtp_verified: { label: "SMTP",      cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30", title: "SMTP RCPT TO accepted" },
+  catch_all:     { label: "Catch-all", cls: "bg-yellow-500/20 text-yellow-300 border-yellow-500/30",   title: "Domain MX active (catch-all server)" },
+  mx_verified:   { label: "MX",        cls: "bg-green-500/20 text-green-300 border-green-500/30",       title: "Valid syntax + DNS MX active" },
+  invalid:       { label: "Invalid",   cls: "bg-red-500/20 text-red-300 border-red-500/30",           title: "Invalid domain/mailbox" },
+};
 
 interface Stats {
   totalLeads: number;
@@ -194,7 +227,15 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const [searchTotal, setSearchTotal]     = useState(0);
   const [searchLoading, setSearchLoading] = useState(false);
   const [serverIp, setServerIp]           = useState<string | null>(null);
+  const [pitchFormOnly, setPitchFormOnly] = useState(false);
+  const [hasEmailOnly, setHasEmailOnly]   = useState(false);
+  const [investorTypeFilter, setInvestorTypeFilter] = useState("");
+  const [verifyingEmails, setVerifyingEmails] = useState(false);
+  const [verifySummary, setVerifySummary] = useState<{
+    checked: number; valid: number; smtpVerified: number; catchAll: number; invalid: number;
+  } | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const autoSelectedRef = useRef(false);
 
   const animLeads  = useAnimNum(stats?.totalLeads  ?? 0);
   const animEmails = useAnimNum(stats?.totalEmails ?? 0);
@@ -234,18 +275,40 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     setStats(await r.json());
   }, [user.id]);
 
-  const fetchLeads = useCallback(async (sid: number, page: number) => {
+  const fetchLeads = useCallback(async (
+    sid: number,
+    page: number,
+    pitchOnly = pitchFormOnly,
+    emailOnly = hasEmailOnly,
+    invType = investorTypeFilter,
+  ) => {
     setLeadsLoading(true);
-    const r  = await fetch(`/api/sessions/${sid}/leads?page=${page}&limit=${LEADS_PER_PAGE}`, {
+    const qs = new URLSearchParams({
+      page: String(page),
+      limit: String(LEADS_PER_PAGE),
+      ...(pitchOnly ? { pitchFormOnly: "true" } : {}),
+      ...(emailOnly ? { hasEmail: "true" } : {}),
+      ...(invType ? { investorType: invType } : {}),
+    });
+    const r  = await fetch(`/api/sessions/${sid}/leads?${qs.toString()}`, {
       headers: { "x-user-id": String(user.id) },
     });
     const d  = await r.json();
     setLeads(d.leads ?? []);
     setLeadsTotal(d.total ?? 0);
     setLeadsLoading(false);
-  }, [user.id]);
+  }, [user.id, pitchFormOnly, hasEmailOnly, investorTypeFilter]);
 
   useEffect(() => { fetchSessions(); fetchStats(); }, [fetchSessions, fetchStats]);
+
+  // Auto-select latest session on initial load so leads appear right away
+  useEffect(() => {
+    if (!autoSelectedRef.current && selectedId === null && sessions.length > 0) {
+      autoSelectedRef.current = true;
+      setSelectedId(sessions[0].id);
+      fetchLeads(sessions[0].id, 1);
+    }
+  }, [sessions, selectedId, fetchLeads]);
 
   // Poll while any session is active
   useEffect(() => {
@@ -278,8 +341,46 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   }, [selectedId, leadsPage, fetchLeads, fetchStats]);
 
   const selectSession = (id: number) => {
-    setSelectedId(id); setLeadsPage(1); setSearchQ("");
-    fetchLeads(id, 1);
+    setSelectedId(id); setLeadsPage(1); setSearchQ(""); setVerifySummary(null);
+    fetchLeads(id, 1, pitchFormOnly, hasEmailOnly, investorTypeFilter);
+  };
+
+  const togglePitchFormFilter = () => {
+    const next = !pitchFormOnly;
+    setPitchFormOnly(next);
+    setLeadsPage(1);
+    if (selectedId !== null) fetchLeads(selectedId, 1, next, hasEmailOnly, investorTypeFilter);
+  };
+
+  const toggleHasEmailFilter = () => {
+    const next = !hasEmailOnly;
+    setHasEmailOnly(next);
+    setLeadsPage(1);
+    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, next, investorTypeFilter);
+  };
+
+  const changeInvestorTypeFilter = (val: string) => {
+    setInvestorTypeFilter(val);
+    setLeadsPage(1);
+    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, hasEmailOnly, val);
+  };
+
+  const verifySessionEmails = async (sid: number) => {
+    setVerifyingEmails(true);
+    setVerifySummary(null);
+    try {
+      const r = await fetch(`/api/sessions/${sid}/verify-emails`, {
+        method: "POST",
+        headers: { "x-user-id": String(user.id) },
+      });
+      if (r.ok) {
+        const d = await r.json();
+        setVerifySummary(d);
+        await Promise.all([fetchLeads(sid, leadsPage, pitchFormOnly), fetchStats()]);
+      }
+    } finally {
+      setVerifyingEmails(false);
+    }
   };
 
   // Session controls
@@ -303,7 +404,10 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   };
 
   const downloadCSV = async (sid: number, emailOnly = false) => {
-    const qs   = emailOnly ? "?emailOnly=true" : "";
+    const params = new URLSearchParams();
+    if (emailOnly) params.set("emailOnly", "true");
+    if (pitchFormOnly) params.set("pitchFormOnly", "true");
+    const qs   = params.toString() ? `?${params.toString()}` : "";
     const r    = await fetch(`/api/sessions/${sid}/download${qs}`, { headers: { "x-user-id": String(user.id) } });
     const blob = await r.blob();
     const cd   = r.headers.get("Content-Disposition") ?? "";
@@ -585,6 +689,11 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                         <span className={`text-xs font-semibold ${statusColor(s.status)}`}>
                           {s.status === "paused" ? "paused" : s.status === "running" ? "running" : s.status === "completed" ? "done" : "failed"}
                         </span>
+                        {s.sourceType && SOURCE_BADGES[s.sourceType] && (
+                          <span className={`px-1.5 py-0.2 rounded text-[10px] border ${SOURCE_BADGES[s.sourceType].cls}`}>
+                            {SOURCE_BADGES[s.sourceType].label}
+                          </span>
+                        )}
                       </div>
                       <span className="text-xs text-gray-600">{timeAgo(s.startedAt)}</span>
                     </div>
@@ -650,7 +759,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
                   </svg>
                   <input data-testid="input-search"
-                    placeholder="Search name, email, city…"
+                    placeholder="Search name, firm, role, email, sector…"
                     value={searchQ}
                     onChange={(e) => setSearchQ(e.target.value)}
                     className="w-full pl-8 pr-7 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-600 text-xs focus:outline-none focus:ring-2 focus:ring-green-500/40 transition"
@@ -667,7 +776,55 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   <span className="text-xs text-gray-500 shrink-0">{searchLoading ? "…" : fmt(searchTotal) + " results"}</span>
                 )}
                 {selectedSession && !isSearchMode && (
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    <select
+                      data-testid={`select-investor-type-${selectedSession.id}`}
+                      value={investorTypeFilter}
+                      onChange={(e) => changeInvestorTypeFilter(e.target.value)}
+                      className="px-2 py-2 bg-gray-800 border border-gray-700 text-gray-300 text-xs rounded-lg focus:outline-none focus:ring-1 focus:ring-green-500/40"
+                    >
+                      <option value="">All Investor Types</option>
+                      <option value="VC">VC Firm</option>
+                      <option value="Angel">Angel Investor</option>
+                      <option value="Micro VC">Micro VC</option>
+                      <option value="Seed Fund">Seed Fund</option>
+                      <option value="Family Office">Family Office</option>
+                      <option value="Accelerator">Accelerator</option>
+                      <option value="Corporate VC">Corporate VC</option>
+                    </select>
+                    <button
+                      type="button"
+                      data-testid={`btn-email-filter-${selectedSession.id}`}
+                      onClick={toggleHasEmailFilter}
+                      className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
+                        hasEmailOnly
+                          ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
+                          : "bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white border-gray-700"
+                      }`}
+                    >
+                      <span>Emails Only</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`btn-pitch-filter-${selectedSession.id}`}
+                      onClick={togglePitchFormFilter}
+                      className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
+                        pitchFormOnly
+                          ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
+                          : "bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white border-gray-700"
+                      }`}
+                    >
+                      <span>Pitch Form Only</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`btn-verify-emails-${selectedSession.id}`}
+                      disabled={verifyingEmails}
+                      onClick={() => verifySessionEmails(selectedSession.id)}
+                      className="flex items-center gap-1 px-2.5 py-2 bg-emerald-700/80 hover:bg-emerald-600 text-white text-xs rounded-lg border border-emerald-600/70 transition disabled:opacity-50"
+                    >
+                      <span>{verifyingEmails ? "Checking…" : "Check Emails"}</span>
+                    </button>
                     <button data-testid={`btn-csv-email-${selectedSession.id}`}
                       onClick={() => downloadCSV(selectedSession.id, true)}
                       className="flex items-center gap-1 px-2.5 py-2 bg-green-700 hover:bg-green-600 text-white text-xs rounded-lg border border-green-600 transition">
@@ -686,6 +843,23 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                     </button>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Email check summary */}
+            {verifySummary && !isSearchMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2 text-xs text-emerald-200">
+                <span>
+                  Checked <strong>{verifySummary.checked}</strong> emails without AI:{" "}
+                  <strong>{verifySummary.valid}</strong> valid
+                  {verifySummary.smtpVerified > 0 ? ` (${verifySummary.smtpVerified} SMTP verified` : ""}
+                  {verifySummary.catchAll > 0 ? `${verifySummary.smtpVerified > 0 ? ", " : " ("}${verifySummary.catchAll} catch-all` : ""}
+                  {(verifySummary.smtpVerified > 0 || verifySummary.catchAll > 0) ? ")" : ""},{" "}
+                  <strong>{verifySummary.invalid}</strong> invalid.
+                </span>
+                <button type="button" onClick={() => setVerifySummary(null)} className="text-emerald-300 hover:text-white">
+                  Dismiss
+                </button>
               </div>
             )}
 
@@ -735,8 +909,148 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   </div>
                 ) : displayLeads.length === 0 ? (
                   <div className="flex items-center justify-center py-16 text-gray-600 text-sm">
-                    {isSearchMode ? `No results for "${debouncedQ}"` : "No leads yet — scraping is starting…"}
+                    {isSearchMode
+                      ? `No results for "${debouncedQ}"`
+                      : (pitchFormOnly || hasEmailOnly || investorTypeFilter)
+                        ? "No leads match the current filters"
+                        : "No leads yet — scraping is starting…"}
                   </div>
+                ) : (selectedSession?.sourceType && selectedSession.sourceType !== "google_maps") || displayLeads.some((l) => l.sourceType && l.sourceType !== "google_maps") ? (
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-gray-800/80 text-left">
+                        {[
+                          ["Investor / Lead", ""],
+                          ["Firm & Role", "hidden sm:table-cell"],
+                          ["Email & Check", ""],
+                          ["Pitch Form", ""],
+                          ["Stage & Sectors", "hidden md:table-cell"],
+                          ["Check Size", "hidden lg:table-cell"],
+                          ["Links", "hidden lg:table-cell"],
+                          ["Website", "hidden xl:table-cell"],
+                          ["Location", "hidden xl:table-cell"],
+                        ].map(([h, cls]) => (
+                          <th key={h} className={`px-3 py-2.5 font-semibold text-gray-500 whitespace-nowrap ${cls}`}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {displayLeads.map((lead) => (
+                        <tr key={lead.id} data-testid={`lead-${lead.id}`}
+                          className="border-b border-gray-800/40 hover:bg-gray-800/30 transition-colors">
+                          <td className="px-3 py-2 max-w-[180px]">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-medium text-white truncate">{lead.name}</span>
+                              {lead.sourceType && SOURCE_BADGES[lead.sourceType] && (
+                                <span className={`px-1 py-0.2 rounded text-[9px] border shrink-0 ${SOURCE_BADGES[lead.sourceType].cls}`}>
+                                  {SOURCE_BADGES[lead.sourceType].label}
+                                </span>
+                              )}
+                            </div>
+                            {lead.bio && <span className="text-gray-500 truncate block mt-0.5" title={lead.bio}>{lead.bio}</span>}
+                          </td>
+                          <td className="px-3 py-2 max-w-[160px] hidden sm:table-cell">
+                            <span className="text-gray-200 font-medium truncate block">{lead.firmName || lead.address || "—"}</span>
+                            <div className="flex items-center gap-1 mt-0.5 min-w-0">
+                              {lead.investorType && (
+                                <span className="px-1 py-0.2 bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 rounded text-[9px] shrink-0">
+                                  {lead.investorType}
+                                </span>
+                              )}
+                              {lead.roleTitle && <span className="text-gray-500 truncate">{lead.roleTitle}</span>}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 max-w-[230px]">
+                            {lead.email ? (
+                              <div className="flex items-center gap-1 min-w-0">
+                                {lead.emailVerified === 1 && (
+                                  <svg className="w-3 h-3 text-green-400 shrink-0" fill="currentColor" viewBox="0 0 20 20" aria-label="Verified email">
+                                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd"/>
+                                  </svg>
+                                )}
+                                <a href={"mailto:" + lead.email} className="text-blue-400 hover:text-blue-300 truncate block">{lead.email}</a>
+                                {lead.emailStatus && EMAIL_STATUS_BADGES[lead.emailStatus] && (
+                                  <span
+                                    className={`px-1 py-0.2 rounded text-[9px] border shrink-0 ${EMAIL_STATUS_BADGES[lead.emailStatus].cls}`}
+                                    title={EMAIL_STATUS_BADGES[lead.emailStatus].title}
+                                  >
+                                    {EMAIL_STATUS_BADGES[lead.emailStatus].label}
+                                  </span>
+                                )}
+                                {lead.emailSource === "pattern_inferred" && (
+                                  <span className="px-1 py-0.2 bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded text-[9px] shrink-0" title="Pattern derived + DNS/SMTP verified">inferred</span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-gray-700 italic">no email</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {lead.pitchFormUrl ? (
+                              <a
+                                href={lead.pitchFormUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-1.5 py-0.5 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 rounded text-[10px] inline-flex items-center gap-1"
+                              >
+                                Pitch Us ↗
+                              </a>
+                            ) : lead.hasPitchForm === 1 ? (
+                              <span className="px-1.5 py-0.5 bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 rounded text-[10px]">
+                                Form Found
+                              </span>
+                            ) : (
+                              <span className="text-gray-700">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 max-w-[160px] hidden md:table-cell">
+                            {lead.stages && <span className="px-1.5 py-0.5 bg-purple-500/15 text-purple-300 rounded text-[10px] inline-block mr-1">{lead.stages}</span>}
+                            <span className="text-gray-400 truncate block">{lead.sectors || lead.niche}</span>
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap text-gray-300 hidden lg:table-cell">
+                            {lead.checkSize || lead.fundSize || <span className="text-gray-700">—</span>}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap hidden lg:table-cell">
+                            <div className="flex items-center gap-1.5">
+                              {lead.linkedinUrl && (
+                                <a href={lead.linkedinUrl} target="_blank" rel="noopener noreferrer"
+                                  className="text-sky-400 hover:text-sky-300 underline">in</a>
+                              )}
+                              {lead.twitterUrl && (
+                                <a href={lead.twitterUrl} target="_blank" rel="noopener noreferrer"
+                                  className="text-gray-300 hover:text-white underline">X</a>
+                              )}
+                              {lead.crunchbaseUrl && (
+                                <a href={lead.crunchbaseUrl} target="_blank" rel="noopener noreferrer"
+                                  className="text-amber-400 hover:text-amber-300 underline">CB</a>
+                              )}
+                              {lead.angellistUrl && (
+                                <a href={lead.angellistUrl} target="_blank" rel="noopener noreferrer"
+                                  className="text-purple-400 hover:text-purple-300 underline">AL</a>
+                              )}
+                              {!lead.linkedinUrl && !lead.twitterUrl && !lead.crunchbaseUrl && !lead.angellistUrl && (
+                                <span className="text-gray-700">—</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap hidden xl:table-cell">
+                            {lead.website ? (
+                              <a href={lead.website} target="_blank" rel="noopener noreferrer"
+                                className="text-blue-400 hover:text-blue-300 truncate block max-w-[120px]">
+                                {lead.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}
+                              </a>
+                            ) : (
+                              <span className="text-gray-700">—</span>
+                            )}
+                            {lead.phone && <span className="text-[10px] text-gray-500 block">{lead.phone}</span>}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap text-gray-400 hidden xl:table-cell">
+                            {lead.city}{lead.country && lead.country !== "Global" ? `, ${lead.country}` : ""}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 ) : (
                   <table className="w-full text-xs">
                     <thead>

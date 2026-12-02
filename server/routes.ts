@@ -3,8 +3,12 @@ import {
   createUser, getUserByEmail, verifyPassword,
   createSession, getSessionsByUser, getSession, streamLeadsForCSV,
 } from "./storage.js";
-import { launchSessionSchema } from "../shared/schema.js";
-import { runScrapeSession, cancelledSessions, pausedSessions } from "./scraper/google-maps-scraper.js";
+import { launchSessionSchema, type SourceType } from "../shared/schema.js";
+import { dispatchScrapeSession, cancelledSessions, pausedSessions } from "./scraper/index.js";
+import { fetchNfxInvestorLists } from "./scraper/nfx-signal-scraper.js";
+import { isAiConfigured } from "./scraper/ai-enricher.js";
+import { verifyEmailAddress } from "./scraper/email-finder.js";
+import pLimit from "p-limit";
 import { db } from "./db.js";
 import { leads, scrapeSessions } from "../shared/schema.js";
 import { eq, and, desc, or, ilike, sql, isNotNull, ne } from "drizzle-orm";
@@ -105,6 +109,16 @@ function requireUser(req: Request, res: Response): number | null {
   return id;
 }
 
+// ── Scraper metadata & NFX lists ──────────────────────────────────────────────
+router.get("/api/scraper/meta", async (_req: Request, res: Response) => {
+  const lists = await fetchNfxInvestorLists().catch(() => []);
+  res.json({
+    aiConfigured: isAiConfigured(),
+    nfxListsCount: lists.length,
+    nfxLists: lists,
+  });
+});
+
 // ── Sessions ──────────────────────────────────────────────────────────────────
 router.post("/api/sessions", async (req: Request, res: Response) => {
   const userId = requireUser(req, res);
@@ -116,21 +130,67 @@ router.post("/api/sessions", async (req: Request, res: Response) => {
     return void res.status(400).json({ message: msg });
   }
 
-  const { niches, cities, countries, cityCountryMap, maxReviews, targetVolume, includePhone } = parsed.data;
+  const {
+    sourceType, niches, cities, countries, cityCountryMap,
+    maxReviews, targetVolume, includePhone,
+    nfxListSlugs, firmUrls, stages, roles, investorTypes, includeEmailPatterns,
+    onlyWithPitchForm, verifySmtp, aiEnrich,
+  } = parsed.data;
+
+  const effectiveNiches =
+    niches.length > 0
+      ? niches
+      : nfxListSlugs?.length
+        ? nfxListSlugs.slice(0, 3)
+        : firmUrls?.length
+          ? firmUrls.slice(0, 3)
+          : investorTypes?.length
+            ? investorTypes.slice(0, 3)
+            : stages?.length
+              ? stages
+              : roles?.length
+                ? roles
+                : [sourceType];
+
+  const effectiveCities = cities.length > 0 ? cities : ["Global"];
+  const effectiveCountries = countries.length > 0 ? countries : ["Global"];
+  const extraConfig = {
+    nfxListSlugs, firmUrls, stages, roles, investorTypes,
+    includeEmailPatterns, onlyWithPitchForm, verifySmtp, aiEnrich, cityCountryMap,
+  };
 
   const session = await createSession({
     userId,
-    niches: JSON.stringify(niches),
-    cities: JSON.stringify(cities),
-    country: JSON.stringify(countries),
+    sourceType,
+    niches: JSON.stringify(effectiveNiches),
+    cities: JSON.stringify(effectiveCities),
+    country: JSON.stringify(effectiveCountries),
     maxReviews,
     targetVolume,
     includePhone,
+    configJson: JSON.stringify(extraConfig),
   });
 
-  runScrapeSession({
-    sessionId: session.id, userId, niches, cities, cityCountryMap,
-    maxReviews, targetVolume, includePhone: includePhone === 1,
+  dispatchScrapeSession({
+    sessionId: session.id,
+    userId,
+    sourceType,
+    niches,
+    cities,
+    countries,
+    cityCountryMap,
+    maxReviews,
+    targetVolume,
+    includePhone: includePhone === 1,
+    nfxListSlugs,
+    firmUrls,
+    stages,
+    roles,
+    investorTypes,
+    includeEmailPatterns,
+    onlyWithPitchForm,
+    verifySmtp,
+    aiEnrich,
   }).catch((err) => console.error(`[scraper] session ${session.id} failed:`, err.message));
 
   res.status(201).json({ session: formatSession(session) });
@@ -216,39 +276,98 @@ router.post("/api/sessions/:id/restart", async (req: Request, res: Response) => 
   const old       = await getSession(sessionId);
   if (!old || old.userId !== userId) return void res.status(404).json({ message: "Not found" });
 
-  const niches        = tryParse(old.niches,  [] as string[]);
-  const cities        = tryParse(old.cities,  [] as string[]);
-  const countriesRaw  = tryParse(old.country, [] as string[]);
+  const niches        = tryParse<string[]>(old.niches,  []);
+  const cities        = tryParse<string[]>(old.cities,  []);
+  const countriesRaw  = tryParse<string[] | null>(old.country, null);
   const countries     = Array.isArray(countriesRaw) ? countriesRaw : [old.country];
+  const extra         = tryParse(old.configJson ?? "{}", {}) as Record<string, any>;
+  const sourceType    = (old.sourceType || "google_maps") as SourceType;
 
   // Build cityCountryMap from session countries/cities (best-effort)
-  const cityCountryMap: Record<string, string> = {};
+  const cityCountryMap: Record<string, string> = extra.cityCountryMap ?? {};
   for (const city of cities) {
-    cityCountryMap[city] = countries[0] ?? "Unknown";
+    if (!cityCountryMap[city]) cityCountryMap[city] = countries[0] ?? "Unknown";
   }
 
   const newSession = await createSession({
     userId,
+    sourceType,
     niches:       old.niches,
     cities:       old.cities,
     country:      old.country,
     maxReviews:   old.maxReviews,
     targetVolume: old.targetVolume,
     includePhone: old.includePhone,
+    configJson:   old.configJson,
   });
 
-  runScrapeSession({
+  const cleanCities = cities.filter((c) => c !== "Global");
+  dispatchScrapeSession({
     sessionId:    newSession.id,
     userId,
-    niches,
-    cities,
+    sourceType,
+    niches:       sourceType === "google_maps" ? niches : niches.filter((n) => n !== sourceType),
+    cities:       sourceType === "google_maps" ? cities : cleanCities,
+    countries:    countries.filter((c) => c !== "Global"),
     cityCountryMap,
     maxReviews:   old.maxReviews,
     targetVolume: old.targetVolume,
     includePhone: old.includePhone === 1,
+    nfxListSlugs: extra.nfxListSlugs,
+    firmUrls:     extra.firmUrls,
+    stages:       extra.stages,
+    roles:        extra.roles,
+    investorTypes: extra.investorTypes,
+    includeEmailPatterns: Boolean(extra.includeEmailPatterns),
+    onlyWithPitchForm:    Boolean(extra.onlyWithPitchForm),
+    verifySmtp:           extra.verifySmtp !== false,
+    aiEnrich:             Boolean(extra.aiEnrich),
   }).catch((err) => console.error(`[scraper] restart session ${newSession.id} failed:`, err.message));
 
   res.status(201).json({ session: formatSession(newSession) });
+});
+
+// ── Verify all emails in a session (DNS MX + SMTP check, zero AI) ─────────────
+router.post("/api/sessions/:id/verify-emails", async (req: Request, res: Response) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+  const sessionId = parseInt(String(req.params.id), 10);
+  const session = await getSession(sessionId);
+  if (!session || session.userId !== userId) return void res.status(404).json({ message: "Not found" });
+
+  const sessionLeads = await db
+    .select()
+    .from(leads)
+    .where(and(eq(leads.sessionId, sessionId), eq(leads.userId, userId), isNotNull(leads.email)));
+
+  const limit = pLimit(10);
+  let checked = 0;
+  let validCount = 0;
+  let smtpVerified = 0;
+  let catchAll = 0;
+  let invalid = 0;
+
+  await Promise.all(
+    sessionLeads.map((l) =>
+      limit(async () => {
+        if (!l.email) return;
+        checked++;
+        const r = await verifyEmailAddress(l.email, { smtpCheck: true });
+        if (r.valid) validCount++;
+        else invalid++;
+        if (r.status === "smtp_verified") smtpVerified++;
+        if (r.status === "catch_all") catchAll++;
+
+        await db
+          .update(leads)
+          .set({ emailVerified: r.valid ? 1 : 0, emailStatus: r.status })
+          .where(eq(leads.id, l.id))
+          .catch(() => {});
+      }),
+    ),
+  );
+
+  res.json({ checked, valid: validCount, smtpVerified, catchAll, invalid });
 });
 
 // ── Paginated leads (session-specific) ────────────────────────────────────────
@@ -261,19 +380,28 @@ router.get("/api/sessions/:id/leads", async (req: Request, res: Response) => {
 
   const page  = Math.max(1, parseInt(String(req.query.page  ?? "1"),  10));
   const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit ?? "50"), 10)));
+  const pitchFormOnly = req.query.pitchFormOnly === "true";
+  const hasEmailOnly  = req.query.hasEmail === "true";
+  const investorType  = String(req.query.investorType ?? "").trim();
+
+  const conds = [eq(leads.sessionId, sessionId), eq(leads.userId, userId)];
+  if (pitchFormOnly) conds.push(eq(leads.hasPitchForm, 1));
+  if (hasEmailOnly) conds.push(isNotNull(leads.email), ne(leads.email, ""));
+  if (investorType) conds.push(ilike(leads.investorType, `%${investorType}%`));
+  const where = and(...conds);
 
   const [rows, cnt] = await Promise.all([
     db.select().from(leads)
-      .where(and(eq(leads.sessionId, sessionId), eq(leads.userId, userId)))
+      .where(where)
       .orderBy(desc(leads.scrapedAt))
       .limit(limit)
       .offset((page - 1) * limit),
     db.select({ total: sql<number>`cast(count(*) as int)` })
       .from(leads)
-      .where(and(eq(leads.sessionId, sessionId), eq(leads.userId, userId))),
+      .where(where),
   ]);
 
-  res.json({ leads: rows, page, limit, total: cnt[0]?.total ?? session.leadsCount });
+  res.json({ leads: rows, page, limit, total: cnt[0]?.total ?? 0 });
 });
 
 // ── Aggregate stats for user (KPIs) ───────────────────────────────────────────
@@ -315,12 +443,18 @@ router.get("/api/leads/search", async (req: Request, res: Response) => {
   const filter = and(
     eq(leads.userId, userId),
     or(
-      ilike(leads.name,    `%${q}%`),
-      ilike(leads.niche,   `%${q}%`),
-      ilike(leads.city,    `%${q}%`),
-      ilike(leads.email,   `%${q}%`),
-      ilike(leads.phone,   `%${q}%`),
-      ilike(leads.address, `%${q}%`),
+      ilike(leads.name,         `%${q}%`),
+      ilike(leads.niche,        `%${q}%`),
+      ilike(leads.city,         `%${q}%`),
+      ilike(leads.email,        `%${q}%`),
+      ilike(leads.phone,        `%${q}%`),
+      ilike(leads.address,      `%${q}%`),
+      ilike(leads.firmName,     `%${q}%`),
+      ilike(leads.roleTitle,    `%${q}%`),
+      ilike(leads.sectors,      `%${q}%`),
+      ilike(leads.stages,       `%${q}%`),
+      ilike(leads.investorType, `%${q}%`),
+      ilike(leads.bio,          `%${q}%`),
     ),
   );
 
@@ -340,9 +474,10 @@ router.get("/api/sessions/:id/download", async (req: Request, res: Response) => 
   if (!session || session.userId !== userId) return void res.status(404).json({ message: "Not found" });
 
   const emailOnly = req.query.emailOnly === "true";
-  const allLeads  = await streamLeadsForCSV(session.id, userId, emailOnly);
+  const pitchFormOnly = req.query.pitchFormOnly === "true";
+  const allLeads  = await streamLeadsForCSV(session.id, userId, emailOnly, pitchFormOnly);
   const niches    = tryParse(session.niches, [] as string[]);
-  const tag       = emailOnly ? "emails_only_" : "";
+  const tag       = `${emailOnly ? "emails_only_" : ""}${pitchFormOnly ? "pitch_forms_" : ""}`;
   const filename  = `${tag}leads_${(niches[0] ?? "data").replace(/\s+/g, "_")}_${session.id}_${new Date().toISOString().slice(0, 10)}.csv`;
 
   res.setHeader("Content-Type", "text/csv");
@@ -375,18 +510,44 @@ router.get("/api/leads/export", async (req: Request, res: Response) => {
 type LeadRow = typeof leads.$inferSelect;
 
 function buildCSV(rows: LeadRow[]): string {
-  const header = ["Niche","Business Name","City","Country","Address","Phone","Email","Email Verified","Website","Google Maps URL","Rating","Reviews"].map(csv).join(",");
-  const body   = rows.map((l) => [
+  const header = [
+    "Source", "Niche", "Name", "Role / Title", "Firm / Company", "Investor Type",
+    "Stages", "Sectors", "Check Size", "Fund Size",
+    "City", "Country", "Address", "Phone",
+    "Email", "Email Source", "Email Status", "Email Verified",
+    "Has Pitch Form", "Pitch Form URL",
+    "Website", "LinkedIn URL", "Twitter URL", "Crunchbase URL", "AngelList URL",
+    "Profile / Maps URL", "Bio / Notes", "Rating", "Reviews",
+  ].map(csv).join(",");
+
+  const body = rows.map((l) => [
+    csv(l.sourceType ?? "google_maps"),
     csv(l.niche),
     csv(l.name),
+    csv(l.roleTitle ?? ""),
+    csv(l.firmName ?? ""),
+    csv(l.investorType ?? ""),
+    csv(l.stages ?? ""),
+    csv(l.sectors ?? ""),
+    csv(l.checkSize ?? ""),
+    csv(l.fundSize ?? ""),
     csv(l.city),
     csv(l.country),
     csv(l.address ?? ""),
     csv(formatPhone(l.phone, l.country)),
     csv(l.email ?? ""),
+    csv(l.emailSource ?? ""),
+    csv(l.emailStatus ?? ""),
     l.emailVerified === 1 ? "Yes" : l.email ? "Unverified" : "",
+    l.hasPitchForm === 1 ? "Yes" : "No",
+    csv(l.pitchFormUrl ?? ""),
     csv(l.website ?? ""),
+    csv(l.linkedinUrl ?? ""),
+    csv(l.twitterUrl ?? ""),
+    csv(l.crunchbaseUrl ?? ""),
+    csv(l.angellistUrl ?? ""),
     csv(l.mapsUrl ?? ""),
+    csv(l.bio ?? ""),
     csv(l.rating ?? ""),
     l.reviewsCount ?? "",
   ].join(",")).join("\n");
@@ -397,16 +558,18 @@ function buildCSV(rows: LeadRow[]): string {
 function csv(v: string): string { return `"${String(v ?? "").replace(/"/g, '""')}"`; }
 
 function formatSession(s: typeof import("../shared/schema.js").scrapeSessions.$inferSelect) {
-  const countries = tryParse(s.country, null);
+  const countries = tryParse<string[] | null>(s.country, null);
   return {
     ...s,
-    niches:    tryParse(s.niches, []),
-    cities:    tryParse(s.cities, []),
-    countries: Array.isArray(countries) ? countries : [s.country],
-    country:   Array.isArray(countries) ? countries.join(", ") : s.country,
+    sourceType: s.sourceType ?? "google_maps",
+    niches:     tryParse<string[]>(s.niches, []),
+    cities:     tryParse<string[]>(s.cities, []),
+    countries:  Array.isArray(countries) ? countries : [s.country],
+    country:    Array.isArray(countries) ? countries.join(", ") : s.country,
+    config:     s.configJson ? tryParse<Record<string, unknown>>(s.configJson, {}) : {},
   };
 }
 
-function tryParse(v: string, fallback: unknown) {
-  try { return JSON.parse(v); } catch { return fallback; }
+function tryParse<T>(v: string, fallback: T): T {
+  try { return JSON.parse(v) as T; } catch { return fallback; }
 }
