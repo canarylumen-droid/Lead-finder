@@ -83,6 +83,7 @@ ALTER TABLE leads ADD COLUMN IF NOT EXISTS sectors TEXT;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS check_size TEXT;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS fund_size TEXT;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS bio TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS geo_focus TEXT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS leads_session_name_city_idx ON leads(session_id, name, city);
 CREATE INDEX IF NOT EXISTS idx_leads_session ON leads(session_id);

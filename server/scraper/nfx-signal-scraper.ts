@@ -7,13 +7,14 @@ import {
   insertLeadRecord,
   updateLeadEmail,
   updateLeadPitchForm,
+  markLeadEmailFailed,
   finalizeSession,
   withTimeout,
   type SessionState,
 } from "./shared-session.js";
 import { findEmailForPerson, isFirmWebsite, hasMXRecord } from "./email-finder.js";
 import { detectPitchFormForSite, type PitchFormResult } from "./pitch-detector.js";
-import { classifyInvestorType, extractCheckSizeFromText } from "./investor-classifier.js";
+import { classifyInvestorType, extractCheckSizeFromText, extractGeoFocusFromText } from "./investor-classifier.js";
 import { enrichLeadWithAI } from "./ai-enricher.js";
 
 export interface NfxListSummary {
@@ -34,8 +35,14 @@ export interface NfxScrapeConfig {
   targetVolume: number;
   includeEmailPatterns: boolean;
   onlyWithPitchForm: boolean;
+  onlyGlobalFounders?: boolean;
   verifySmtp: boolean;
   aiEnrich: boolean;
+  /** Shared across sources when running an "All Sources" session. */
+  sharedState?: SessionState;
+  sharedGlobalSeen?: Set<string>;
+  /** false = don't mark the session finished (another source still runs). */
+  finalize?: boolean;
 }
 
 const HEADERS = {
@@ -399,8 +406,9 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
     sessionId, userId, targetVolume, includeEmailPatterns,
     onlyWithPitchForm, verifySmtp, aiEnrich,
   } = config;
-  const state: SessionState = { leadsCount: 0, emailCount: 0, startTime: Date.now() };
-  const globalSeen = await loadGlobalSeen(userId);
+  const state: SessionState = config.sharedState ?? { leadsCount: 0, emailCount: 0, startTime: Date.now() };
+  const globalSeen = config.sharedGlobalSeen ?? await loadGlobalSeen(userId);
+  const shouldFinalize = config.finalize !== false;
   const firmDomainCache = new Map<string, string | null>();
   const pitchCache = new Map<string, PitchFormResult>();
 
@@ -479,6 +487,12 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
         return;
       }
 
+      // Global-founder check (NFX bios rarely state geo policy — most stay "unknown")
+      const geoFocus = extractGeoFocusFromText(profile.bio ?? "");
+      if (config.onlyGlobalFounders && geoFocus === "regional") {
+        return;
+      }
+
       // Optional AI enrichment
       let aiFields = null;
       if (aiEnrich && (profile.bio || profile.sectors)) {
@@ -523,6 +537,7 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
           sectors: aiFields?.sectors || profile.sectors,
           checkSize: profile.checkSize,
           fundSize: profile.fundSize,
+          geoFocus,
           bio: aiFields?.summary || profile.bio,
         },
         sessionId,
@@ -557,6 +572,8 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
               emailRes.source,
               emailRes.emailStatus,
             );
+          } else {
+            markLeadEmailFailed(leadId);
           }
           if (pitchInfo.hasPitchForm && pitchInfo.pitchFormUrl) {
             await updateLeadPitchForm(leadId, pitchInfo.pitchFormUrl);
@@ -582,10 +599,10 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
       await new Promise((r) => setTimeout(r, 1_000));
     }
 
-    await finalizeSession(sessionId, state);
+    if (shouldFinalize) await finalizeSession(sessionId, state);
     console.log(`[nfx] session=${sessionId} completed | leads=${state.leadsCount} | emails=${state.emailCount}`);
   } catch (err: any) {
     console.error(`[nfx] session=${sessionId} FAILED:`, err?.message);
-    await finalizeSession(sessionId, state, err?.message ?? "NFX Signal scrape failed");
+    if (shouldFinalize) await finalizeSession(sessionId, state, err?.message ?? "NFX Signal scrape failed");
   }
 }

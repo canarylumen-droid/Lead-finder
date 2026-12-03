@@ -2,6 +2,8 @@ import * as cheerio from "cheerio";
 
 export interface RuleInvestorMetadata {
   investorType: string;
+  /** true when a rule actually matched the text (false = fallback label). */
+  classified: boolean;
   stages: string | null;
   sectors: string | null;
   checkSize: string | null;
@@ -14,16 +16,111 @@ export interface RuleInvestorMetadata {
 }
 
 const INVESTOR_TYPE_RULES: Array<{ label: string; pattern: RegExp }> = [
-  { label: "Accelerator",    pattern: /\b(accelerator|incubator|cohort|demo\s*day|startup\s*studio)\b/i },
+  { label: "Accelerator",    pattern: /\b(accelerator|incubator|cohort|demo\s*day|startup\s*studio|acceleration\s*program|startup\s*program|apply\s+to\s+(our|the)\s+program)\b/i },
   { label: "Family Office",  pattern: /\b(family\s*office|single[- ]family|multi[- ]family)\b/i },
-  { label: "Corporate VC",   pattern: /\b(corporate\s*venture|corporate\s*vc|\bcvc\b|venture\s*arm)\b/i },
-  { label: "Angel Investor", pattern: /\b(angel\s*investor|angel\s*group|angel\s*network|super\s*angel|solo\s*angel)\b/i },
-  { label: "Syndicate",      pattern: /\b(syndicate|spv\s*fund|rolling\s*fund)\b/i },
-  { label: "Micro VC",       pattern: /\b(micro[- ]?vc|nano\s*fund|solo\s*gp|first[- ]check\s*fund)\b/i },
-  { label: "Seed Fund",      pattern: /\b(pre[- ]?seed\s*fund|seed\s*fund|seed[- ]stage\s*fund)\b/i },
-  { label: "Growth Equity",  pattern: /\b(growth\s*equity|late[- ]stage|growth\s*fund)\b/i },
-  { label: "VC Firm",        pattern: /\b(venture\s*capital|venture\s*firm|venture\s*partners|ventures|\bvc\b)\b/i },
+  { label: "Corporate VC",   pattern: /\b(corporate\s*venture|corporate\s*vc|\bcvc\b|venture\s*arm|corporate\s*investor|corporate\s*innovation)\b/i },
+  { label: "Syndicate",      pattern: /\b(syndicate|spv\s*fund|rolling\s*fund|angel\s*syndicate)\b/i },
+  { label: "Angel Investor", pattern: /\b(angel\s*investor|angel\s*group|angel\s*network|super\s*angel|solo\s*angel|we\s+write\s+checks|angel\s*checks)\b/i },
+  { label: "Micro VC",       pattern: /\b(micro[- ]?vc|nano\s*fund|solo\s*gp|first[- ]check\s*fund|first[- ]check\s*vc|emerging\s*manager)\b/i },
+  { label: "Seed Fund",      pattern: /\b(pre[- ]?seed\s*fund|seed\s*fund|seed[- ]stage\s*fund|seed[- ]stage\s*investor|early[- ]stage\s*fund|pre[- ]seed\s+and\s+seed)\b/i },
+  { label: "Growth Equity",  pattern: /\b(growth\s*equity|late[- ]stage|growth\s*fund|growth\s*equity\s*fund|series\s*[c-f])\b/i },
+  // "VC Firm" is last and needs a strong signal: bare words like "ventures" or
+  // "fund" appear on almost every startup site and used to swallow everything.
+  { label: "VC Firm",        pattern: /\b(venture\s*capital(ist)?s?|venture\s*(firm|fund|partners)|vc\s*firm|we(?:'re|\s+are)\s+a\s+venture|portfolio\s*companies|early[- ]stage\s+venture)\b/i },
 ];
+
+/** Label used when no rule matched the scraped text. */
+export const UNCLASSIFIED_LABEL = "Investor";
+
+/** Every investor type a user can select — picking all of these disables strict type filtering. */
+export const ALL_INVESTOR_TYPES = [
+  "VC Firm",
+  "Angel Investor",
+  "Micro VC",
+  "Seed Fund",
+  "Family Office",
+  "Accelerator",
+  "Corporate VC",
+  "Syndicate",
+  "Growth Equity",
+] as const;
+
+export type GeoFocus = "global" | "regional" | "unknown";
+
+// Signals that the investor accepts founders regardless of where they are based.
+const GLOBAL_GEO_SIGNALS: RegExp[] = [
+  /\b(global|worldwide|international)\s+(founders?|startups?|companies|investors?|fund)\b/i,
+  /\bfounders?\s+(anywhere|from anywhere|around the world|across the globe)\b/i,
+  /\bbased\s+(anywhere|in any (country|location|market|geography))\b/i,
+  /\bany\s+(location|geography|country|market)\b/i,
+  /\bgeograph(y|ically)[ -]agnostic\b/i,
+  /\blocation[ -]agnostic\b/i,
+  /\bwe\s+(don'?t|do not)\s+care\s+where\b/i,
+  /\binvest(s|ing)?\s+(globally|worldwide|anywhere)\b/i,
+  /\bwithout\s+regard\s+to\s+(location|geography|where)\b/i,
+  /\bremote[- ]first\b/i,
+  /\bfounders?\s+(from|in)\s+(every|any)\s+country\b/i,
+];
+
+// Strong signals: the investor explicitly limits itself to a home region/country.
+const STRONG_REGIONAL_SIGNALS: RegExp[] = [
+  /\bwe\s+(only\s+)?(invest|fund|back|support)s?\s+[^.\n]{0,60}\b(based|located|residing)\s+in\b/i,
+  /\bonly\s+(invest|fund|back|support)s?\s+[^.\n]{0,40}(founders?|startups?)\s+(based|located)\s+in\b/i,
+  /\b(founders?|startups?)\s+(based|located)\s+in\s+(our|the)\s+(home\s+)?(country|region|market)\b/i,
+  /\b(our|the)\s+(home|local|domestic)\s+(market|country|region)\b/i,
+  /\b(local|regional)\s+(founders?|startups?|businesses)\b/i,
+];
+
+// Weaker regional signals: a specific country/region paired with a restriction.
+const REGIONAL_GEO_SIGNALS: RegExp[] = [
+  /\b(based|located)\s+in\s+(the\s+)?(us|u\.s\.a?\.?|united states|uk|united kingdom|eu|europe|india|africa|latam|latin america|dach|nordics|baltics|southeast asia|middle east|canada|australia|germany|france|spain|italy|nigeria|kenya|egypt|brazil|mexico|pakistan|bangladesh|philippines|indonesia|vietnam|thailand|japan|south korea|china)\b/i,
+  /\b(uk|us|usa|eu|europe|india|africa|latam|dach|nordics|southeast asia|middle east|canada|australia|germany|france|nigeria|kenya|brazil|mexico|pakistan)[ -]based\b/i,
+  // "only" is required: a bare "we invest in ambitious founders" says nothing
+  // about geography and must not be read as region-only.
+  /\bwe\s+only\s+(invest|fund|back|support)s?\s+in\b/i,
+  /\bprimarily\s+(in|within|across)\s+(the\s+)?(us|uk|eu|europe|india|africa|asia|latin america)\b/i,
+];
+
+/** Does this investor accept global founders, or only its own region? */
+export function extractGeoFocusFromText(text: string): GeoFocus {
+  if (!text) return "unknown";
+  const globalHits = GLOBAL_GEO_SIGNALS.filter((r) => r.test(text)).length;
+  const strongRegional = STRONG_REGIONAL_SIGNALS.filter((r) => r.test(text)).length;
+  const regionalHits = REGIONAL_GEO_SIGNALS.filter((r) => r.test(text)).length;
+  const regionalScore = strongRegional * 2 + regionalHits;
+
+  if (regionalScore > 0 && globalHits === 0) return "regional";
+  if (globalHits > 0 && regionalScore === 0) return "global";
+  if (globalHits > 0 && regionalScore > 0) {
+    return regionalScore > globalHits ? "regional" : globalHits > regionalScore ? "global" : "unknown";
+  }
+  return "unknown";
+}
+
+/**
+ * Classify an investor from scraped text.
+ * When the user picked specific investor types, those are matched first so a
+ * site that clearly says "angel group" is labelled Angel even if it also
+ * mentions the word "ventures".
+ * Returns null when no rule matched.
+ */
+export function matchInvestorRule(text: string, candidates?: string[]): string | null {
+  const cand = (candidates ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean);
+  if (cand.length > 0) {
+    const candSet = new Set(cand);
+    for (const rule of INVESTOR_TYPE_RULES) {
+      if (candSet.has(rule.label.toLowerCase()) && rule.pattern.test(text)) return rule.label;
+    }
+  }
+  for (const rule of INVESTOR_TYPE_RULES) {
+    if (rule.pattern.test(text)) return rule.label;
+  }
+  return null;
+}
+
+export function classifyInvestorType(text: string, fallback = "VC Firm", candidates?: string[]): string {
+  return matchInvestorRule(text, candidates) ?? fallback;
+}
 
 const STAGE_RULES: Array<{ label: string; pattern: RegExp }> = [
   { label: "Pre-Seed",  pattern: /\bpre[- ]?seed\b/i },
@@ -50,14 +147,6 @@ const SECTOR_RULES: Array<{ label: string; pattern: RegExp }> = [
   { label: "Marketplace",     pattern: /\b(marketplace|marketplaces)\b/i },
   { label: "EdTech",          pattern: /\b(edtech|education\s*tech)\b/i },
 ];
-
-/** Rule-based (zero-AI) classification of an investor or firm. */
-export function classifyInvestorType(text: string, fallback = "VC Firm"): string {
-  for (const rule of INVESTOR_TYPE_RULES) {
-    if (rule.pattern.test(text)) return rule.label;
-  }
-  return fallback;
-}
 
 /** Extract funding stages mentioned in scraped profile/website text. */
 export function extractStagesFromText(text: string): string | null {
@@ -124,7 +213,7 @@ function isHostMatch(hostname: string, domains: string[]): boolean {
 export function extractMetadataFromPages(
   pages: Array<{ url: string; html: string | null }>,
   origin: string,
-  defaults?: { investorType?: string; stages?: string | null; sectors?: string | null },
+  defaults?: { investorType?: string; stages?: string | null; sectors?: string | null; candidates?: string[] },
 ): RuleInvestorMetadata {
   let phone: string | null = null;
   let linkedinUrl: string | null = null;
@@ -183,13 +272,25 @@ export function extractMetadataFromPages(
   }
 
   const combinedText = textChunks.join(" ");
-  const investorType = classifyInvestorType(combinedText, defaults?.investorType || "VC Firm");
+  const candidates = defaults?.candidates ?? [];
+  const matched = matchInvestorRule(combinedText, candidates);
+  // No rule matched: with a single user-selected type trust it, with several
+  // fall back to a neutral label instead of forcing everything into "VC Firm".
+  const fallbackType =
+    matched ??
+    (candidates.length === 1
+      ? candidates[0]
+      : candidates.length > 1
+        ? UNCLASSIFIED_LABEL
+        : defaults?.investorType || "VC Firm");
+  const investorType = matched ?? fallbackType;
   const stages = extractStagesFromText(combinedText) || defaults?.stages || null;
   const sectors = extractSectorsFromText(combinedText) || defaults?.sectors || null;
   const checkSize = extractCheckSizeFromText(combinedText);
 
   return {
     investorType,
+    classified: matched !== null,
     stages,
     sectors,
     checkSize,

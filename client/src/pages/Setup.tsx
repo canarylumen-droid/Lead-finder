@@ -9,7 +9,7 @@ interface Props {
   onGoToDashboard: () => void;
 }
 
-type SourceType = "web_investors" | "nfx_signal" | "linkedin_xray" | "vc_websites" | "google_maps";
+type SourceType = "all" | "web_investors" | "nfx_signal" | "linkedin_xray" | "vc_websites" | "google_maps";
 
 interface NfxListItem {
   slug: string;
@@ -19,40 +19,59 @@ interface NfxListItem {
 
 const SOURCE_OPTIONS: Array<{
   id: SourceType;
+  group: "all" | "investors" | "businesses";
   title: string;
   badge: string;
   desc: string;
 }> = [
   {
+    id: "all",
+    group: "all",
+    title: "All Sources (Run Everything)",
+    badge: "Mixed",
+    desc: "Runs local businesses (Google Maps) plus every investor source in one session — one shared dedupe set, so nothing comes back twice.",
+  },
+  {
     id: "web_investors",
+    group: "investors",
     title: "Web-Wide Investors & Pitch Us",
     badge: "No AI Needed",
     desc: "Scans the open web for VCs, angels & funds, extracts partner & pitch emails, checks SMTP/MX, and detects Pitch Us forms.",
   },
   {
     id: "nfx_signal",
+    group: "investors",
     title: "NFX Signal (VCs & Angels)",
     badge: "359+ Lists",
     desc: "Scrapes investor profiles, check sizes, stages, sectors, LinkedIn URLs, Pitch Us forms & firm emails from signal.nfx.com.",
   },
   {
     id: "linkedin_xray",
+    group: "investors",
     title: "LinkedIn X-Ray (Investors & B2B)",
     badge: "People",
     desc: "Finds public LinkedIn profiles by role, sector & city, resolves their firm website, Pitch Us form & work emails.",
   },
   {
     id: "vc_websites",
+    group: "investors",
     title: "VC Firm Websites (Team & Pitch)",
     badge: "Deep Crawl",
     desc: "Crawls VC firm /team, /partners, /pitch & /contact pages for partner emails, LinkedIn links & application forms.",
   },
   {
     id: "google_maps",
+    group: "businesses",
     title: "Local Businesses (Google Maps)",
     badge: "Classic",
     desc: "Scrapes local business listings from Google Maps and extracts verified emails from their websites.",
   },
+];
+
+const SOURCE_GROUP_LABELS: Array<{ group: "all" | "investors" | "businesses"; label: string }> = [
+  { group: "all", label: "Run everything" },
+  { group: "investors", label: "Find investors (VCs, angels, funds)" },
+  { group: "businesses", label: "Find local businesses" },
 ];
 
 const VOLUME_PRESETS = [25, 100, 500, 1_000, 5_000, 10_000];
@@ -66,6 +85,7 @@ const INVESTOR_TYPE_PRESETS = [
   "Accelerator",
   "Corporate VC",
   "Syndicate",
+  "Growth Equity",
 ];
 const ROLE_PRESETS = [
   "General Partner",
@@ -84,6 +104,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
 
   // Shared / Niche inputs
   const [nichesRaw, setNichesRaw] = useState("");
+  const [businessNichesRaw, setBusinessNichesRaw] = useState("");
   const [targetVolume, setTargetVolume] = useState(100);
 
   // NFX Signal specific
@@ -113,6 +134,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
   const [includePhone, setIncludePhone] = useState(true);
   const [includeEmailPatterns, setIncludeEmailPatterns] = useState(true);
   const [onlyWithPitchForm, setOnlyWithPitchForm] = useState(false);
+  const [onlyGlobalFounders, setOnlyGlobalFounders] = useState(false);
   const [verifySmtp, setVerifySmtp] = useState(true);
   const [aiEnrich, setAiEnrich] = useState(false);
 
@@ -137,6 +159,11 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
   const niches = useMemo(
     () => nichesRaw.split(",").map((n) => n.trim()).filter(Boolean),
     [nichesRaw],
+  );
+
+  const businessNiches = useMemo(
+    () => businessNichesRaw.split(",").map((n) => n.trim()).filter(Boolean),
+    [businessNichesRaw],
   );
 
   const roles = useMemo(() => {
@@ -201,6 +228,22 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
     if (sourceType === "google_maps" && !niches.length) {
       return "Add at least one business niche";
     }
+    if (sourceType === "all") {
+      const hasInvestorInput =
+        niches.length > 0 ||
+        selectedStages.length > 0 ||
+        selectedInvestorTypes.length > 0 ||
+        selectedNfxSlugs.length > 0 ||
+        firmUrls.length > 0;
+      const hasBusinessInput = businessNiches.length > 0;
+      if (!hasInvestorInput && !hasBusinessInput) {
+        return "Add at least one investor sector/type or one business niche";
+      }
+      if (hasBusinessInput && !allSelectedCities.length) {
+        return "Select at least one city for the local business part";
+      }
+      return null;
+    }
     if (sourceType === "web_investors" && !niches.length && !selectedStages.length && !selectedInvestorTypes.length) {
       return "Pick at least one investor type, sector, or stage";
     }
@@ -233,6 +276,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
         body: JSON.stringify({
           sourceType,
           niches,
+          businessNiches,
           cities: allSelectedCities,
           countries: selectedCountries,
           cityCountryMap,
@@ -246,6 +290,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
           investorTypes: selectedInvestorTypes,
           includeEmailPatterns,
           onlyWithPitchForm,
+          onlyGlobalFounders,
           verifySmtp,
           aiEnrich,
         }),
@@ -320,45 +365,77 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
         {step === 1 && (
           <div className="space-y-5">
             {/* Source Picker */}
-            <div className={card + " space-y-3"}>
+            <div className={card + " space-y-4"}>
               <h2 className="text-sm font-semibold text-white">1. Choose Lead Source</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {SOURCE_OPTIONS.map((opt) => {
-                  const active = sourceType === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      data-testid={`source-${opt.id}`}
-                      onClick={() => setSourceType(opt.id)}
-                      className={`text-left p-3.5 rounded-xl border transition ${
-                        active
-                          ? "bg-green-500/12 border-green-500/50 ring-1 ring-green-500/30"
-                          : "bg-gray-800/60 border-gray-700/80 hover:border-gray-600"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className={`text-xs font-semibold ${active ? "text-green-300" : "text-white"}`}>
-                          {opt.title}
-                        </span>
-                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                          active ? "bg-green-500/20 text-green-300" : "bg-gray-700 text-gray-400"
-                        }`}>
-                          {opt.badge}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-gray-400 leading-relaxed">{opt.desc}</p>
-                    </button>
-                  );
-                })}
-              </div>
+              {SOURCE_GROUP_LABELS.map(({ group, label }) => {
+                const opts = SOURCE_OPTIONS.filter((o) => o.group === group);
+                if (opts.length === 0) return null;
+                return (
+                  <div key={group} className="space-y-2">
+                    <p className="text-[11px] uppercase tracking-wider text-gray-500 font-semibold">{label}</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {opts.map((opt) => {
+                        const active = sourceType === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`source-${opt.id}`}
+                            onClick={() => setSourceType(opt.id)}
+                            className={`text-left p-3.5 rounded-xl border transition ${
+                              active
+                                ? "bg-green-500/12 border-green-500/50 ring-1 ring-green-500/30"
+                                : "bg-gray-800/60 border-gray-700/80 hover:border-gray-600"
+                            } ${opt.id === "all" ? "sm:col-span-2" : ""}`}
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <span className={`text-xs font-semibold ${active ? "text-green-300" : "text-white"}`}>
+                                {opt.title}
+                              </span>
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                                active ? "bg-green-500/20 text-green-300" : "bg-gray-700 text-gray-400"
+                              }`}>
+                                {opt.badge}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-gray-400 leading-relaxed">{opt.desc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             {/* Source-specific target configuration */}
             <div className={card + " space-y-5"}>
-              {(sourceType === "web_investors" || sourceType === "nfx_signal" || sourceType === "vc_websites") && (
+              {(sourceType === "web_investors" || sourceType === "nfx_signal" || sourceType === "vc_websites" || sourceType === "all") && (
                 <div className="space-y-2">
-                  <label className="text-xs font-medium text-gray-300">Investor Types</label>
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-gray-300">Investor Types</label>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedInvestorTypes([...INVESTOR_TYPE_PRESETS])}
+                        className="text-green-400 hover:text-green-300 underline underline-offset-2"
+                      >
+                        Select all
+                      </button>
+                      <span className="text-gray-700">·</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedInvestorTypes([])}
+                        className="text-gray-500 hover:text-gray-300 underline underline-offset-2"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-gray-500">
+                    Pick every type to keep everything we find (angels, funds, accelerators, family offices…).
+                    Pick a few to only keep those. {selectedInvestorTypes.length}/{INVESTOR_TYPE_PRESETS.length} selected.
+                  </p>
                   <div className="flex flex-wrap gap-1.5">
                     {INVESTOR_TYPE_PRESETS.map((tp) => {
                       const sel = selectedInvestorTypes.includes(tp);
@@ -366,6 +443,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                         <button
                           key={tp}
                           type="button"
+                          data-testid={`investor-type-${tp}`}
                           onClick={() => toggleItem(selectedInvestorTypes, setSelectedInvestorTypes, tp)}
                           className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
                             sel ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
@@ -377,6 +455,75 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                     })}
                   </div>
                 </div>
+              )}
+
+              {sourceType === "all" && (
+                <>
+                  <div className="space-y-2 pt-2 border-t border-gray-800">
+                    <label className="text-xs font-medium text-gray-300">
+                      Investor Sectors / Keywords <span className="text-gray-500">(comma-separated)</span>
+                    </label>
+                    <div className="flex flex-wrap gap-1 mb-1">
+                      {SECTOR_PRESETS.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => addQuickNiche(tag)}
+                          className="px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded text-[11px] transition"
+                        >
+                          + {tag}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      data-testid="input-niches"
+                      placeholder="AI, SaaS, Fintech, B2B, Biotech, Climate..."
+                      value={nichesRaw}
+                      onChange={(e) => setNichesRaw(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-gray-300">Target Funding Stages</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {STAGE_PRESETS.map((st) => {
+                        const sel = selectedStages.includes(st);
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => toggleItem(selectedStages, setSelectedStages, st)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+                              sel ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 pt-2 border-t border-gray-800">
+                    <label className="text-xs font-medium text-gray-300">
+                      Local Business Niches <span className="text-gray-500">(Google Maps part — optional, comma-separated)</span>
+                    </label>
+                    <textarea
+                      data-testid="input-business-niches"
+                      placeholder="plumbers, electricians, dentists, roofers, landscaping..."
+                      value={businessNichesRaw}
+                      onChange={(e) => setBusinessNichesRaw(e.target.value)}
+                      rows={2}
+                      className={inputCls + " resize-none"}
+                    />
+                    {businessNiches.length > 0 && (
+                      <p className="text-[11px] text-amber-400/90">
+                        Requires at least one city in step 2 — the local business part searches “niche in city”.
+                      </p>
+                    )}
+                  </div>
+                </>
               )}
 
               {sourceType === "web_investors" && (
@@ -656,15 +803,19 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
             {isInvestorMode && (
               <div className="bg-blue-500/10 border border-blue-500/25 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-blue-200">
-                  Location filtering is optional for <strong>{SOURCE_OPTIONS.find((s) => s.id === sourceType)?.title}</strong>. Leave empty to search globally.
+                  {sourceType === "all" && businessNiches.length > 0
+                    ? <>Cities are required for the local business part of <strong>All Sources</strong>. Investors are searched globally unless you filter here.</>
+                    : <>Location filtering is optional for <strong>{SOURCE_OPTIONS.find((s) => s.id === sourceType)?.title}</strong>. Leave empty to search globally.</>}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setStep(3)}
-                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium rounded-lg transition"
-                >
-                  Search Globally →
-                </button>
+                {!(sourceType === "all" && businessNiches.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => setStep(3)}
+                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium rounded-lg transition"
+                  >
+                    Search Globally →
+                  </button>
+                )}
               </div>
             )}
 
@@ -780,6 +931,10 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                   showToast("Select at least one city", true);
                   return;
                 }
+                if (sourceType === "all" && businessNiches.length > 0 && !allSelectedCities.length) {
+                  showToast("Select at least one city for the local business part", true);
+                  return;
+                }
                 setStep(3);
               }} className="flex-1 py-2.5 bg-green-600 hover:bg-green-700 text-white font-semibold rounded-lg text-sm transition">
                 Continue to Settings →
@@ -833,14 +988,28 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                 <>
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="text-sm font-medium text-white">Only VCs With &ldquo;Pitch Us&rdquo; / Application Form</p>
+                      <p className="text-sm font-medium text-white">Only Investors With &ldquo;Pitch Us&rdquo; / Application Form</p>
                       <p className="text-xs text-gray-500 mt-0.5">
-                        Checks each VC site for <code className="text-gray-300">/pitch</code>, <code className="text-gray-300">/apply</code>, Typeform, Airtable, Google Forms, DocSend, or Tally and filters to firms you can pitch directly.
+                        Checks each investor site for <code className="text-gray-300">/pitch</code>, <code className="text-gray-300">/apply</code>, Typeform, Airtable, Google Forms, DocSend, or Tally and filters to firms you can pitch directly.
                       </p>
                     </div>
                     <button type="button" onClick={() => setOnlyWithPitchForm(!onlyWithPitchForm)}
                       className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${onlyWithPitchForm ? "bg-green-500" : "bg-gray-700"}`}>
                       <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${onlyWithPitchForm ? "translate-x-5" : "translate-x-1"}`} />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-4 border-t border-gray-800">
+                    <div>
+                      <p className="text-sm font-medium text-white">Only Investors That Accept Global Founders</p>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        Reads each investor&apos;s site copy and skips funds that clearly only back founders from their own
+                        country/region. Everything else (global &amp; unstated) is kept and tagged on the lead.
+                      </p>
+                    </div>
+                    <button type="button" data-testid="switch-global-founders" onClick={() => setOnlyGlobalFounders(!onlyGlobalFounders)}
+                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${onlyGlobalFounders ? "bg-green-500" : "bg-gray-700"}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${onlyGlobalFounders ? "translate-x-5" : "translate-x-1"}`} />
                     </button>
                   </div>
 
@@ -902,16 +1071,31 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                 {[
                   ["Source", SOURCE_OPTIONS.find((s) => s.id === sourceType)?.title ?? sourceType],
                   ["Target", targetVolume.toLocaleString()],
-                  ["Keywords / Lists", sourceType === "nfx_signal" && selectedNfxSlugs.length ? `${selectedNfxSlugs.length} lists` : (niches.length || roles.length || firmUrls.length || selectedInvestorTypes.length)],
+                  [
+                    "Keywords / Lists",
+                    sourceType === "nfx_signal" && selectedNfxSlugs.length
+                      ? `${selectedNfxSlugs.length} lists`
+                      : sourceType === "all"
+                        ? [
+                            niches.length ? `${niches.length} investor sectors` : "",
+                            businessNiches.length ? `${businessNiches.length} business niches` : "",
+                            selectedInvestorTypes.length ? `${selectedInvestorTypes.length} investor types` : "",
+                          ].filter(Boolean).join(" · ") || "—"
+                        : (niches.length || roles.length || firmUrls.length || selectedInvestorTypes.length),
+                  ],
                   ["Locations", allSelectedCities.length ? `${allSelectedCities.length} cities` : "Global"],
                   ...(sourceType === "google_maps"
                     ? [["Max Reviews", maxReviews === 0 ? "No limit" : `≤ ${maxReviews}`]]
                     : [
-                        ["Investor Types", selectedInvestorTypes.length ? selectedInvestorTypes.slice(0, 3).join(", ") : "Any"],
+                        ["Investor Types", selectedInvestorTypes.length ? selectedInvestorTypes.slice(0, 3).join(", ") + (selectedInvestorTypes.length > 3 ? ` +${selectedInvestorTypes.length - 3}` : "") : "Any"],
+                        ["Global Founders", onlyGlobalFounders ? "Only global-accepting" : "Keep all (tagged)"],
                         ["Email Check", verifySmtp ? "DNS MX + SMTP (No AI)" : "DNS MX Only (No AI)"],
-                        ["Pitch Form Filter", onlyWithPitchForm ? "Only VCs with Pitch Us" : "All VCs"],
+                        ["Pitch Form Filter", onlyWithPitchForm ? "Only investors with Pitch Us" : "All investors"],
                         ["Email Patterns", includeEmailPatterns ? "Enabled" : "Strict Scraped Only"],
                       ]),
+                  ...(sourceType === "all" && maxReviews !== 40
+                    ? [["Max Reviews", maxReviews === 0 ? "No limit" : `≤ ${maxReviews}`]]
+                    : []),
                 ].map(([label, value]) => (
                   <div key={label as string}>
                     <p className="text-gray-500 text-xs">{label}</p>

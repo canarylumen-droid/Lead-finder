@@ -6,7 +6,12 @@ import { leads, scrapeSessions, type InsertLead } from "../../shared/schema.js";
 import { eq } from "drizzle-orm";
 import { scraperEvents } from "../events.js";
 import { findEmailForBusiness, hasMXRecord } from "./email-finder.js";
-import { cancelledSessions, pausedSessions } from "./shared-session.js";
+import {
+  cancelledSessions,
+  pausedSessions,
+  loadGlobalSeen,
+  buildLeadDedupeKeys,
+} from "./shared-session.js";
 
 // ─── Global session control sets (shared across all scrapers) ────────────────
 export { cancelledSessions, pausedSessions };
@@ -20,6 +25,11 @@ export interface ScrapeConfig {
   maxReviews: number;
   targetVolume: number;
   includePhone: boolean;
+  /** Shared across sources when running an "All Sources" session. */
+  sharedState?: SessionState;
+  sharedGlobalSeen?: Set<string>;
+  /** false = don't mark the session finished (another source still runs). */
+  finalize?: boolean;
 }
 
 // ─── Skip top results (high-review businesses from page 1) ───────────────────
@@ -89,8 +99,13 @@ async function saveLead(
   if (!website) return;
 
   // Cross-session dedup: skip if this user already has this business+city
-  const dedupeKey = `${data.name.toLowerCase()}|${data.city.toLowerCase()}`;
-  if (globalSeen.has(dedupeKey)) return;
+  // (keys are normalised so "Joe's Plumbing" / "Joes Plumbing LLC" match).
+  const dedupeKeys = buildLeadDedupeKeys(data);
+  if (dedupeKeys.some((k) => globalSeen.has(k))) return;
+
+  // Reserve before inserting so parallel workers can't double-insert the same
+  // business while both are in flight.
+  for (const k of dedupeKeys) globalSeen.add(k);
 
   let insertedId: number | null = null;
   try {
@@ -100,11 +115,11 @@ async function saveLead(
       .returning({ id: leads.id });
     insertedId = rows[0]?.id ?? null;
   } catch {
+    for (const k of dedupeKeys) globalSeen.delete(k);
     return;
   }
 
-  if (!insertedId) return; // DB conflict
-  globalSeen.add(dedupeKey); // mark as seen globally
+  if (!insertedId) return; // DB conflict — keys stay reserved
 
   state.leadsCount++;
 
@@ -312,21 +327,15 @@ async function scrapeQuery(opts: {
 export async function runScrapeSession(config: ScrapeConfig): Promise<void> {
   const { sessionId, userId, niches, cities, cityCountryMap, maxReviews, targetVolume, includePhone } = config;
 
-  const state: SessionState = { leadsCount: 0, emailCount: 0, startTime: Date.now() };
+  const state: SessionState = config.sharedState ?? { leadsCount: 0, emailCount: 0, startTime: Date.now() };
   const stopped = { value: false };
+  const shouldFinalize = config.finalize !== false;
 
   let browser: Browser | null = null;
 
-  // ── Cross-session dedup: load all existing (name, city) for this user ────────
-  const existingRows = await db
-    .select({ name: leads.name, city: leads.city })
-    .from(leads)
-    .where(eq(leads.userId, userId))
-    .catch(() => [] as { name: string; city: string }[]);
-  const globalSeen = new Set<string>(
-    existingRows.map((r) => `${r.name.toLowerCase()}|${r.city.toLowerCase()}`),
-  );
-  console.log(`[scraper] session=${sessionId} | globalSeen=${globalSeen.size} existing leads for user ${userId}`);
+  // ── Cross-session dedup: normalised keys for every lead this user already has ─
+  const globalSeen = config.sharedGlobalSeen ?? (await loadGlobalSeen(userId));
+  console.log(`[scraper] session=${sessionId} | globalSeen=${globalSeen.size} dedupe keys for user ${userId}`);
 
   try {
     browser = await chromium.launch({
@@ -412,37 +421,41 @@ export async function runScrapeSession(config: ScrapeConfig): Promise<void> {
     const finalStatus = cancelledSessions.has(sessionId) ? "failed" : "completed";
     const finalError  = cancelledSessions.has(sessionId) ? "Aborted by user" : undefined;
 
-    await db
-      .update(scrapeSessions)
-      .set({
-        status: finalStatus,
-        leadsCount: state.leadsCount,
-        emailCount: state.emailCount,
-        errorMessage: finalError ?? null,
-        completedAt: new Date(),
-      })
-      .where(eq(scrapeSessions.id, sessionId));
+    if (shouldFinalize) {
+      await db
+        .update(scrapeSessions)
+        .set({
+          status: finalStatus,
+          leadsCount: state.leadsCount,
+          emailCount: state.emailCount,
+          errorMessage: finalError ?? null,
+          completedAt: new Date(),
+        })
+        .where(eq(scrapeSessions.id, sessionId));
 
-    cancelledSessions.delete(sessionId);
-    pausedSessions.delete(sessionId);
+      cancelledSessions.delete(sessionId);
+      pausedSessions.delete(sessionId);
+    }
 
     emitUpdate(sessionId, state, finalStatus === "completed" ? "completed" : "failed");
     console.log(`[scraper] session=${sessionId} ${finalStatus} | leads=${state.leadsCount} | emails=${state.emailCount}`);
   } catch (err: any) {
     console.error(`[scraper] session=${sessionId} FAILED:`, err?.message);
-    await db
-      .update(scrapeSessions)
-      .set({
-        status: "failed",
-        leadsCount: state.leadsCount,
-        emailCount: state.emailCount,
-        errorMessage: err?.message ?? "Unknown error",
-        completedAt: new Date(),
-      })
-      .where(eq(scrapeSessions.id, sessionId))
-      .catch(() => {});
-    cancelledSessions.delete(sessionId);
-    pausedSessions.delete(sessionId);
+    if (shouldFinalize) {
+      await db
+        .update(scrapeSessions)
+        .set({
+          status: "failed",
+          leadsCount: state.leadsCount,
+          emailCount: state.emailCount,
+          errorMessage: err?.message ?? "Unknown error",
+          completedAt: new Date(),
+        })
+        .where(eq(scrapeSessions.id, sessionId))
+        .catch(() => {});
+      cancelledSessions.delete(sessionId);
+      pausedSessions.delete(sessionId);
+    }
     emitUpdate(sessionId, state, "failed");
   } finally {
     if (browser) await browser.close().catch(() => {});

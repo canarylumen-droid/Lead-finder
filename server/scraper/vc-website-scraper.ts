@@ -7,6 +7,7 @@ import {
   loadGlobalSeen,
   insertLeadRecord,
   updateLeadEmail,
+  markLeadEmailFailed,
   finalizeSession,
   withTimeout,
   sleep,
@@ -20,7 +21,11 @@ import {
   isFirmWebsite,
 } from "./email-finder.js";
 import { detectPitchFormForSite } from "./pitch-detector.js";
-import { extractMetadataFromPages } from "./investor-classifier.js";
+import {
+  extractMetadataFromPages,
+  extractGeoFocusFromText,
+  ALL_INVESTOR_TYPES,
+} from "./investor-classifier.js";
 import { enrichLeadWithAI } from "./ai-enricher.js";
 
 export interface VcWebsitesConfig {
@@ -34,8 +39,14 @@ export interface VcWebsitesConfig {
   targetVolume: number;
   includeEmailPatterns: boolean;
   onlyWithPitchForm: boolean;
+  onlyGlobalFounders?: boolean;
   verifySmtp: boolean;
   aiEnrich: boolean;
+  /** Shared across sources when running an "All Sources" session. */
+  sharedState?: SessionState;
+  sharedGlobalSeen?: Set<string>;
+  /** false = don't mark the session finished (another source still runs). */
+  finalize?: boolean;
 }
 
 const SKIP_DISCOVERY_HOSTS = [
@@ -104,7 +115,40 @@ export interface ParsedTeamMember {
   email: string | null;
 }
 
-function isLikelyPersonName(text: string): boolean {
+// Words that show up in team-card headings but are NOT part of a person's name
+// — CTA buttons, nav labels, page titles and job titles all get scraped as
+// "team members" otherwise ("Get Involved", "How We Invest", "Chief Financial
+// Officer", "Pitch Deck Analysis"…).
+const NON_NAME_WORDS = new Set([
+  // CTA / nav
+  "get", "got", "how", "we", "us", "our", "your", "the", "and", "or", "of", "to", "in",
+  "for", "with", "join", "learn", "more", "read", "view", "meet", "contact", "pitch",
+  "submit", "deck", "apply", "start", "book", "demo", "subscribe", "download",
+  "newsletter", "involved", "match", "matches", "sign", "up", "login", "register",
+  "home", "about", "services", "solutions", "careers", "pricing", "faq", "news",
+  "press", "events", "webinars", "resources", "blog", "search", "menu", "next",
+  "previous", "back", "continue", "save", "share", "follow", "tweet", "listen",
+  // analysis / marketing phrases that read like names
+  "analysis", "calculator", "framework", "ceiling", "growth", "ceiling", "insights",
+  "report", "guide", "checklist", "template", "examples", "strategies", "strategy",
+  "practices", "practise", "plays", "playbook", "framework", "canvas",
+  // titles & credentials
+  "chief", "officer", "financial", "president", "director", "manager", "head",
+  "partner", "partners", "vp", "vice", "chairman", "chair", "executive", "owner",
+  "lead", "founder", "cofounder", "co", "founding", "managing", "operating",
+  "marketing", "sales", "talent", "people", "growth", "product", "legal",
+  "strategy", "communications", "relations", "board", "member", "advisor",
+  "intern", "team", "staff", "contact",
+  // firm words that leak into cards
+  "capital", "ventures", "venture", "group", "fund", "funds", "holdings",
+  "syndicate", "institute", "studio", "labs", "inc", "llc", "ltd", "company",
+  "investing", "invest", "investor", "investors", "investment", "investments", "nexus",
+  "founders", "bio", "hub", "space", "collective", "club", "association",
+  "ecosystem", "community", "network", "platform", "accelerator", "program",
+  "portfolio", "companies", "company", "startup", "startups", "ventures",
+]);
+
+export function isLikelyPersonName(text: string): boolean {
   const cleaned = text.replace(/\s+/g, " ").trim();
   if (cleaned.length < 4 || cleaned.length > 48) return false;
   if (/[@\d/\\|{}[\]<>]/.test(cleaned)) return false;
@@ -113,7 +157,30 @@ function isLikelyPersonName(text: string): boolean {
   if (/^(our team|about us|learn more|read more|contact us|get in touch|join us|view bio|meet the|pitch us|submit deck)$/i.test(cleaned)) {
     return false;
   }
-  return words.every((w) => /^[A-Z][a-zA-Z'’.-]{0,20}$/.test(w));
+  if (!words.every((w) => /^[A-Z][a-zA-Z'’.-]{0,20}$/.test(w))) return false;
+  // Every word must look like a name word — reject CTA/nav/title phrases.
+  return !words.some((w) => NON_NAME_WORDS.has(w.toLowerCase().replace(/[^a-z]/g, "")));
+}
+
+// Marketing / CTA phrases that are never a real firm name — used to reject
+// firm-level leads derived from page titles like "The Best Pitch Deck Examples".
+const JUNK_PHRASE_WORDS = new Set([
+  "get", "got", "how", "learn", "more", "read", "join", "subscribe", "download",
+  "newsletter", "pitch", "deck", "submit", "apply", "examples", "example",
+  "analysis", "calculator", "framework", "involved", "matches", "match", "best",
+  "free", "tools", "tool", "template", "templates", "scripts", "checklist",
+  "guide", "report", "insights", "playbook", "outreach", "cold", "webinar",
+  "webinars", "signup", "demo", "book", "schedule", "estimate", "pricing",
+  "contact", "about", "services", "solutions", "careers", "questions", "answers",
+  "list", "sheet", "sheets", "spreadsheet", "database", "directory", "sample",
+  "samples", "swipe", "file", "doc", "docs", "airtable",
+]);
+
+export function looksLikeJunkPhrase(text: string | null | undefined): boolean {
+  if (!text) return false;
+  const words = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  if (words.length < 2) return false; // single words are fine ("Signal", "Antler")
+  return words.some((w) => JUNK_PHRASE_WORDS.has(w));
 }
 
 export function extractTeamMembers($: cheerio.CheerioAPI): ParsedTeamMember[] {
@@ -232,8 +299,11 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
     sessionId, userId, niches, investorTypes = [], cities, cityCountryMap,
     firmUrls, targetVolume, includeEmailPatterns, onlyWithPitchForm, verifySmtp, aiEnrich,
   } = config;
-  const state: SessionState = { leadsCount: 0, emailCount: 0, startTime: Date.now() };
-  const globalSeen = await loadGlobalSeen(userId);
+  const state: SessionState = config.sharedState ?? { leadsCount: 0, emailCount: 0, startTime: Date.now() };
+  const globalSeen = config.sharedGlobalSeen ?? await loadGlobalSeen(userId);
+  const shouldFinalize = config.finalize !== false;
+  const selectedTypes = (investorTypes ?? []).filter(Boolean);
+  const strictTypes = selectedTypes.length > 0 && selectedTypes.length < ALL_INVESTOR_TYPES.length;
 
   let browser: Browser | null = null;
   try {
@@ -253,7 +323,7 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
 
       const cityList = cities.length > 0 ? cities : [""];
       const typeFilter = investorTypes.length > 0
-        ? investorTypes.slice(0, 3).map((t) => `"${t}"`).join(" OR ")
+        ? investorTypes.slice(0, 8).map((t) => `"${t}"`).join(" OR ")
         : `"venture capital" OR "seed fund"`;
       const queries: Array<{ query: string; city: string; country: string }> = [];
       for (const kw of searchKeywords) {
@@ -315,6 +385,9 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
             const $ = cheerio.load(res.value.html);
             if (res.value.url === origin) {
               firmName = deriveFirmName($, origin);
+              // Page titles like "The Best Pitch Deck Examples" are not firms —
+              // drop the whole site instead of saving junk leads.
+              if (looksLikeJunkPhrase(firmName)) return;
               description =
                 $('meta[name="description"]').attr("content")?.trim() ||
                 $('meta[property="og:description"]').attr("content")?.trim() ||
@@ -330,7 +403,18 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
           const ruleMeta = extractMetadataFromPages(fetchedPages, origin, {
             investorType: investorTypes[0] || "VC Firm",
             sectors: niches.join(", ") || null,
+            candidates: selectedTypes,
           });
+
+          const geoFocus = extractGeoFocusFromText(ruleMeta.summaryText);
+          if (config.onlyGlobalFounders && geoFocus === "regional") return;
+          if (
+            strictTypes &&
+            ruleMeta.classified &&
+            !selectedTypes.some((t) => t.toLowerCase() === ruleMeta.investorType.toLowerCase())
+          ) {
+            return;
+          }
 
           // Deduplicate extracted members by lowercase name
           const uniqueMembers = new Map<string, ParsedTeamMember>();
@@ -388,6 +472,7 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
                   stages: aiFields?.stages || ruleMeta.stages,
                   sectors: aiFields?.sectors || ruleMeta.sectors,
                   checkSize: ruleMeta.checkSize,
+                  geoFocus,
                   bio: aiFields?.summary || description,
                 },
                 sessionId,
@@ -418,6 +503,8 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
                   );
                   if (emailRes) {
                     await updateLeadEmail(leadId, sessionId, state, emailRes.email, emailRes.verified, emailRes.source, emailRes.emailStatus);
+                  } else {
+                    markLeadEmailFailed(leadId);
                   }
                 }).catch(() => {});
               }
@@ -428,6 +515,9 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
               Array.from(siteEmails).find((e) => /^(pitch|deals|invest|founders|hello|contact|info)@/i.test(e)) ||
               Array.from(siteEmails)[0] ||
               null;
+
+            // Reject CTA/marketing page titles masquerading as firm names
+            if (looksLikeJunkPhrase(firmName)) return;
 
             const leadId = await insertLeadRecord(
               {
@@ -460,6 +550,7 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
                 stages: ruleMeta.stages,
                 sectors: ruleMeta.sectors,
                 checkSize: ruleMeta.checkSize,
+                geoFocus,
                 bio: description,
               },
               sessionId,
@@ -484,11 +575,11 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
       await sleep(1_000);
     }
 
-    await finalizeSession(sessionId, state);
+    if (shouldFinalize) await finalizeSession(sessionId, state);
     console.log(`[vc-sites] session=${sessionId} completed | leads=${state.leadsCount} | emails=${state.emailCount}`);
   } catch (err: any) {
     console.error(`[vc-sites] session=${sessionId} FAILED:`, err?.message);
-    await finalizeSession(sessionId, state, err?.message ?? "VC websites scrape failed");
+    if (shouldFinalize) await finalizeSession(sessionId, state, err?.message ?? "VC websites scrape failed");
   } finally {
     if (browser) await browser.close().catch(() => {});
   }

@@ -6,6 +6,7 @@ import {
   loadGlobalSeen,
   insertLeadRecord,
   updateLeadEmail,
+  markLeadEmailFailed,
   finalizeSession,
   withTimeout,
   sleep,
@@ -23,6 +24,10 @@ import {
   extractCheckSizeFromText,
   extractSectorsFromText,
   extractStagesFromText,
+  extractGeoFocusFromText,
+  matchInvestorRule,
+  ALL_INVESTOR_TYPES,
+  UNCLASSIFIED_LABEL,
 } from "./investor-classifier.js";
 import { enrichLeadWithAI } from "./ai-enricher.js";
 
@@ -37,8 +42,14 @@ export interface LinkedinXrayConfig {
   targetVolume: number;
   includeEmailPatterns: boolean;
   onlyWithPitchForm: boolean;
+  onlyGlobalFounders?: boolean;
   verifySmtp: boolean;
   aiEnrich: boolean;
+  /** Shared across sources when running an "All Sources" session. */
+  sharedState?: SessionState;
+  sharedGlobalSeen?: Set<string>;
+  /** false = don't mark the session finished (another source still runs). */
+  finalize?: boolean;
 }
 
 const SKIP_COMPANY_HOSTS = [
@@ -230,8 +241,11 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
     sessionId, userId, targetVolume, includeEmailPatterns,
     onlyWithPitchForm, verifySmtp, aiEnrich,
   } = config;
-  const state: SessionState = { leadsCount: 0, emailCount: 0, startTime: Date.now() };
-  const globalSeen = await loadGlobalSeen(userId);
+  const state: SessionState = config.sharedState ?? { leadsCount: 0, emailCount: 0, startTime: Date.now() };
+  const globalSeen = config.sharedGlobalSeen ?? await loadGlobalSeen(userId);
+  const shouldFinalize = config.finalize !== false;
+  const selectedTypes = (config.investorTypes ?? []).filter(Boolean);
+  const strictTypes = selectedTypes.length > 0 && selectedTypes.length < ALL_INVESTOR_TYPES.length;
   const firmSiteCache = new Map<string, string | null>();
   const pitchCache = new Map<string, PitchFormResult>();
 
@@ -374,10 +388,24 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
                 const snippetEmails = extractEmailsFromText(item.snippet);
 
                 const snippetText = `${item.title} ${item.snippet}`;
-                const ruleType = classifyInvestorType(snippetText, "Investor / Decision Maker");
+                const matchedType = matchInvestorRule(snippetText, selectedTypes);
+                const ruleType = matchedType ?? UNCLASSIFIED_LABEL;
                 const ruleStages = extractStagesFromText(snippetText);
                 const ruleSectors = extractSectorsFromText(snippetText);
                 const ruleCheck = extractCheckSizeFromText(snippetText);
+                const geoFocus = extractGeoFocusFromText(item.snippet ?? "");
+
+                // Global-founder check
+                if (config.onlyGlobalFounders && geoFocus === "regional") continue;
+
+                // Respect the investor types the user picked (skipped when they picked them all)
+                if (
+                  strictTypes &&
+                  matchedType &&
+                  !selectedTypes.some((t) => t.toLowerCase() === matchedType.toLowerCase())
+                ) {
+                  continue;
+                }
 
                 const leadId = await insertLeadRecord(
                   {
@@ -407,6 +435,7 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
                     stages: aiFields?.stages || ruleStages,
                     sectors: aiFields?.sectors || ruleSectors || (config.niches.join(", ") || null),
                     checkSize: ruleCheck,
+                    geoFocus,
                     bio: aiFields?.summary || item.snippet || null,
                   },
                   sessionId,
@@ -444,6 +473,8 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
                           emailRes.source,
                           emailRes.emailStatus,
                         );
+                      } else {
+                        markLeadEmailFailed(leadId);
                       }
                     }).catch(() => {});
                   } else {
@@ -455,6 +486,8 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
                       if (foundEmail) {
                         const check = await verifyEmailAddress(foundEmail, { smtpCheck: verifySmtp });
                         await updateLeadEmail(leadId, sessionId, state, foundEmail, check.valid, "web_snippet", check.status);
+                      } else {
+                        markLeadEmailFailed(leadId);
                       }
                     }).catch(() => {});
                   }
@@ -478,11 +511,11 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
       await sleep(1_000);
     }
 
-    await finalizeSession(sessionId, state);
+    if (shouldFinalize) await finalizeSession(sessionId, state);
     console.log(`[linkedin-xray] session=${sessionId} completed | leads=${state.leadsCount} | emails=${state.emailCount}`);
   } catch (err: any) {
     console.error(`[linkedin-xray] session=${sessionId} FAILED:`, err?.message);
-    await finalizeSession(sessionId, state, err?.message ?? "LinkedIn X-Ray scrape failed");
+    if (shouldFinalize) await finalizeSession(sessionId, state, err?.message ?? "LinkedIn X-Ray scrape failed");
   } finally {
     if (browser) await browser.close().catch(() => {});
   }

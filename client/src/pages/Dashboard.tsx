@@ -3,7 +3,7 @@ import type { User } from "../App";
 
 interface Session {
   id: number;
-  sourceType?: "google_maps" | "nfx_signal" | "linkedin_xray" | "vc_websites" | "web_investors";
+  sourceType?: "all" | "google_maps" | "nfx_signal" | "linkedin_xray" | "vc_websites" | "web_investors";
   niches: string[];
   cities: string[];
   country: string;
@@ -50,9 +50,11 @@ interface Lead {
   checkSize?: string | null;
   fundSize?: string | null;
   bio?: string | null;
+  geoFocus?: string | null;
 }
 
 const SOURCE_BADGES: Record<string, { label: string; cls: string }> = {
+  all:           { label: "All Sources", cls: "bg-lime-500/20 text-lime-300 border-lime-500/30" },
   web_investors: { label: "Web Scan",   cls: "bg-cyan-500/20 text-cyan-300 border-cyan-500/30" },
   nfx_signal:    { label: "NFX Signal", cls: "bg-purple-500/20 text-purple-300 border-purple-500/30" },
   linkedin_xray: { label: "LinkedIn",   cls: "bg-sky-500/20 text-sky-300 border-sky-500/30" },
@@ -230,6 +232,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const [pitchFormOnly, setPitchFormOnly] = useState(false);
   const [hasEmailOnly, setHasEmailOnly]   = useState(false);
   const [investorTypeFilter, setInvestorTypeFilter] = useState("");
+  const [geoFocusFilter, setGeoFocusFilter] = useState("");
   const [verifyingEmails, setVerifyingEmails] = useState(false);
   const [verifySummary, setVerifySummary] = useState<{
     checked: number; valid: number; smtpVerified: number; catchAll: number; invalid: number;
@@ -281,6 +284,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     pitchOnly = pitchFormOnly,
     emailOnly = hasEmailOnly,
     invType = investorTypeFilter,
+    geo = geoFocusFilter,
   ) => {
     setLeadsLoading(true);
     const qs = new URLSearchParams({
@@ -289,6 +293,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
       ...(pitchOnly ? { pitchFormOnly: "true" } : {}),
       ...(emailOnly ? { hasEmail: "true" } : {}),
       ...(invType ? { investorType: invType } : {}),
+      ...(geo ? { geoFocus: geo } : {}),
     });
     const r  = await fetch(`/api/sessions/${sid}/leads?${qs.toString()}`, {
       headers: { "x-user-id": String(user.id) },
@@ -297,7 +302,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     setLeads(d.leads ?? []);
     setLeadsTotal(d.total ?? 0);
     setLeadsLoading(false);
-  }, [user.id, pitchFormOnly, hasEmailOnly, investorTypeFilter]);
+  }, [user.id, pitchFormOnly, hasEmailOnly, investorTypeFilter, geoFocusFilter]);
 
   useEffect(() => { fetchSessions(); fetchStats(); }, [fetchSessions, fetchStats]);
 
@@ -342,27 +347,33 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
   const selectSession = (id: number) => {
     setSelectedId(id); setLeadsPage(1); setSearchQ(""); setVerifySummary(null);
-    fetchLeads(id, 1, pitchFormOnly, hasEmailOnly, investorTypeFilter);
+    fetchLeads(id, 1, pitchFormOnly, hasEmailOnly, investorTypeFilter, geoFocusFilter);
   };
 
   const togglePitchFormFilter = () => {
     const next = !pitchFormOnly;
     setPitchFormOnly(next);
     setLeadsPage(1);
-    if (selectedId !== null) fetchLeads(selectedId, 1, next, hasEmailOnly, investorTypeFilter);
+    if (selectedId !== null) fetchLeads(selectedId, 1, next, hasEmailOnly, investorTypeFilter, geoFocusFilter);
   };
 
   const toggleHasEmailFilter = () => {
     const next = !hasEmailOnly;
     setHasEmailOnly(next);
     setLeadsPage(1);
-    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, next, investorTypeFilter);
+    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, next, investorTypeFilter, geoFocusFilter);
   };
 
   const changeInvestorTypeFilter = (val: string) => {
     setInvestorTypeFilter(val);
     setLeadsPage(1);
-    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, hasEmailOnly, val);
+    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, hasEmailOnly, val, geoFocusFilter);
+  };
+
+  const changeGeoFocusFilter = (val: string) => {
+    setGeoFocusFilter(val);
+    setLeadsPage(1);
+    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, hasEmailOnly, investorTypeFilter, val);
   };
 
   const verifySessionEmails = async (sid: number) => {
@@ -791,6 +802,20 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       <option value="Family Office">Family Office</option>
                       <option value="Accelerator">Accelerator</option>
                       <option value="Corporate VC">Corporate VC</option>
+                      <option value="Syndicate">Syndicate</option>
+                      <option value="Growth Equity">Growth Equity</option>
+                    </select>
+                    <select
+                      data-testid={`select-geo-focus-${selectedSession.id}`}
+                      value={geoFocusFilter}
+                      onChange={(e) => changeGeoFocusFilter(e.target.value)}
+                      title="Filter by whether the investor accepts founders from outside their own region"
+                      className="px-2 py-2 bg-gray-800 border border-gray-700 text-gray-300 text-xs rounded-lg focus:outline-none focus:ring-1 focus:ring-green-500/40"
+                    >
+                      <option value="">Any Geo</option>
+                      <option value="global">🌍 Accepts Global Founders</option>
+                      <option value="regional">📍 Region-Only</option>
+                      <option value="unknown">Geo Unknown</option>
                     </select>
                     <button
                       type="button"
@@ -911,7 +936,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   <div className="flex items-center justify-center py-16 text-gray-600 text-sm">
                     {isSearchMode
                       ? `No results for "${debouncedQ}"`
-                      : (pitchFormOnly || hasEmailOnly || investorTypeFilter)
+                      : (pitchFormOnly || hasEmailOnly || investorTypeFilter || geoFocusFilter)
                         ? "No leads match the current filters"
                         : "No leads yet — scraping is starting…"}
                   </div>
@@ -955,6 +980,22 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                               {lead.investorType && (
                                 <span className="px-1 py-0.2 bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 rounded text-[9px] shrink-0">
                                   {lead.investorType}
+                                </span>
+                              )}
+                              {lead.geoFocus === "global" && (
+                                <span
+                                  className="px-1 py-0.2 bg-green-500/15 text-green-300 border border-green-500/30 rounded text-[9px] shrink-0"
+                                  title="Accepts founders from anywhere (detected from their site copy)"
+                                >
+                                  🌍 Global
+                                </span>
+                              )}
+                              {lead.geoFocus === "regional" && (
+                                <span
+                                  className="px-1 py-0.2 bg-orange-500/15 text-orange-300 border border-orange-500/30 rounded text-[9px] shrink-0"
+                                  title="Only funds founders from its own country / region"
+                                >
+                                  📍 Region-only
                                 </span>
                               )}
                               {lead.roleTitle && <span className="text-gray-500 truncate">{lead.roleTitle}</span>}

@@ -7,6 +7,7 @@ import {
   loadGlobalSeen,
   insertLeadRecord,
   updateLeadEmail,
+  markLeadEmailFailed,
   finalizeSession,
   withTimeout,
   sleep,
@@ -20,8 +21,12 @@ import {
   isFirmWebsite,
 } from "./email-finder.js";
 import { detectPitchFormForSite } from "./pitch-detector.js";
-import { deriveFirmName, extractTeamMembers } from "./vc-website-scraper.js";
-import { extractMetadataFromPages } from "./investor-classifier.js";
+import { deriveFirmName, extractTeamMembers, looksLikeJunkPhrase } from "./vc-website-scraper.js";
+import {
+  extractMetadataFromPages,
+  extractGeoFocusFromText,
+} from "./investor-classifier.js";
+import { ALL_INVESTOR_TYPES } from "./investor-classifier.js";
 
 export interface WebInvestorConfig {
   sessionId: number;
@@ -34,7 +39,13 @@ export interface WebInvestorConfig {
   targetVolume: number;
   includeEmailPatterns: boolean;
   onlyWithPitchForm: boolean;
+  onlyGlobalFounders?: boolean;
   verifySmtp: boolean;
+  /** Shared across sources when running an "All Sources" session. */
+  sharedState?: SessionState;
+  sharedGlobalSeen?: Set<string>;
+  /** false = don't mark the session finished (another source still runs). */
+  finalize?: boolean;
 }
 
 const SKIP_HOSTS = [
@@ -66,6 +77,8 @@ const CRAWL_PATHS = [
   "/about",
 ];
 
+const MAX_WEB_QUERIES = 60;
+
 function buildWebQueries(config: WebInvestorConfig): Array<{ query: string; niche: string; city: string; country: string }> {
   const sectors = config.niches.length > 0 ? config.niches : ["startup", "technology"];
   const stages = config.stages.length > 0 ? config.stages : ["seed"];
@@ -76,15 +89,18 @@ function buildWebQueries(config: WebInvestorConfig): Array<{ query: string; nich
 
   const queries: Array<{ query: string; niche: string; city: string; country: string }> = [];
 
-  for (const sector of sectors) {
-    for (const invType of types.slice(0, 4)) {
-      for (const city of cities) {
+  // Round-robin across investor types (not just the first four) so selecting
+  // every investor type actually searches for every investor type.
+  outer: for (const city of cities) {
+    for (const invType of types) {
+      for (const sector of sectors) {
         const stageStr = stages.slice(0, 2).join(" OR ");
         const templates = [
           `"${invType}" ("pitch us" OR "submit your deck" OR "submit pitch" OR "apply") "${sector}" ${city}`.trim(),
           `"${invType}" ("${stageStr}") "${sector}" ("team" OR "partners" OR "contact") ${city}`.trim(),
         ];
         for (const q of templates) {
+          if (queries.length >= MAX_WEB_QUERIES) break outer;
           queries.push({
             query: q,
             niche: sector,
@@ -166,8 +182,11 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
     onlyWithPitchForm, verifySmtp, stages, niches,
   } = config;
 
-  const state: SessionState = { leadsCount: 0, emailCount: 0, startTime: Date.now() };
-  const globalSeen = await loadGlobalSeen(userId);
+  const state: SessionState = config.sharedState ?? { leadsCount: 0, emailCount: 0, startTime: Date.now() };
+  const globalSeen = config.sharedGlobalSeen ?? await loadGlobalSeen(userId);
+  const shouldFinalize = config.finalize !== false;
+  const selectedTypes = (config.investorTypes ?? []).filter(Boolean);
+  const strictTypes = selectedTypes.length > 0 && selectedTypes.length < ALL_INVESTOR_TYPES.length;
   let browser: Browser | null = null;
 
   try {
@@ -184,7 +203,7 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
 
     // Phase 1: Scan web across queries to collect VC / Angel / Fund domains
     await Promise.all(
-      queries.slice(0, 24).map((q) =>
+      queries.slice(0, 40).map((q) =>
         queryLimit(async () => {
           if (cancelledSessions.has(sessionId)) return;
           if (discoveredOrigins.size >= Math.max(40, targetVolume * 2)) return;
@@ -233,6 +252,9 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
             const $ = cheerio.load(r.value.html);
             if (r.value.url === origin) {
               firmName = deriveFirmName($, origin);
+              // Page titles like "The Best Pitch Deck Examples" are not firms —
+              // drop the whole site instead of saving junk leads.
+              if (looksLikeJunkPhrase(firmName)) return;
               description =
                 $('meta[name="description"]').attr("content")?.trim() ||
                 $('meta[property="og:description"]').attr("content")?.trim() ||
@@ -261,7 +283,23 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
             investorType: config.investorTypes?.[0] || "VC Firm",
             stages: stageStr,
             sectors: sectorStr,
+            candidates: selectedTypes,
           });
+
+          // Global-founder check: drop investors that clearly only back their
+          // own region when the user asked for global-accepting investors only.
+          const geoFocus = extractGeoFocusFromText(ruleMeta.summaryText);
+          if (config.onlyGlobalFounders && geoFocus === "regional") return;
+
+          // Respect the investor types the user picked (only when they did not
+          // pick every type — then we keep everything but label it properly).
+          if (
+            strictTypes &&
+            ruleMeta.classified &&
+            !selectedTypes.some((t) => t.toLowerCase() === ruleMeta.investorType.toLowerCase())
+          ) {
+            return;
+          }
 
           const uniqueMembers = new Map<string, (typeof allMembers)[number]>();
           for (const m of allMembers) {
@@ -307,6 +345,7 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
                   stages: ruleMeta.stages,
                   sectors: ruleMeta.sectors,
                   checkSize: ruleMeta.checkSize,
+                  geoFocus,
                   bio: pitchInfo.formKind ? `[${pitchInfo.formKind}] ${description ?? ""}`.trim() : description,
                 },
                 sessionId,
@@ -345,6 +384,10 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
                       emailRes.source,
                       emailRes.emailStatus,
                     );
+                  } else {
+                    // No email for this contact → let the firm's next contact
+                    // replace it instead of the firm staying stuck emailless.
+                    markLeadEmailFailed(leadId);
                   }
                 }).catch(() => {});
               }
@@ -357,6 +400,8 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
 
             // Skip firms with neither an email nor a pitch form
             if (!bestSiteEmail && !pitchInfo.hasPitchForm) return;
+            // Skip marketing/CTA page titles masquerading as firm names
+            if (looksLikeJunkPhrase(firmName)) return;
 
             const leadId = await insertLeadRecord(
               {
@@ -389,6 +434,7 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
                 stages: ruleMeta.stages,
                 sectors: ruleMeta.sectors,
                 checkSize: ruleMeta.checkSize,
+                geoFocus,
                 bio: description,
               },
               sessionId,
@@ -413,11 +459,11 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
       await sleep(1_000);
     }
 
-    await finalizeSession(sessionId, state);
+    if (shouldFinalize) await finalizeSession(sessionId, state);
     console.log(`[web-investors] session=${sessionId} completed | leads=${state.leadsCount} | emails=${state.emailCount}`);
   } catch (err: any) {
     console.error(`[web-investors] session=${sessionId} FAILED:`, err?.message);
-    await finalizeSession(sessionId, state, err?.message ?? "Web investor scrape failed");
+    if (shouldFinalize) await finalizeSession(sessionId, state, err?.message ?? "Web investor scrape failed");
   } finally {
     if (browser) await browser.close().catch(() => {});
   }

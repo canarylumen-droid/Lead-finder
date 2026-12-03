@@ -4,14 +4,14 @@ import {
   createSession, getSessionsByUser, getSession, streamLeadsForCSV,
 } from "./storage.js";
 import { launchSessionSchema, type SourceType } from "../shared/schema.js";
-import { dispatchScrapeSession, cancelledSessions, pausedSessions } from "./scraper/index.js";
+import { dispatchScrapeSession, cancelledSessions, pausedSessions, clearInMemoryLeadState } from "./scraper/index.js";
 import { fetchNfxInvestorLists } from "./scraper/nfx-signal-scraper.js";
 import { isAiConfigured } from "./scraper/ai-enricher.js";
 import { verifyEmailAddress } from "./scraper/email-finder.js";
 import pLimit from "p-limit";
 import { db } from "./db.js";
 import { leads, scrapeSessions } from "../shared/schema.js";
-import { eq, and, desc, or, ilike, sql, isNotNull, ne } from "drizzle-orm";
+import { eq, and, desc, or, ilike, sql, isNotNull, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import os from "os";
 
@@ -131,10 +131,10 @@ router.post("/api/sessions", async (req: Request, res: Response) => {
   }
 
   const {
-    sourceType, niches, cities, countries, cityCountryMap,
+    sourceType, niches, businessNiches, cities, countries, cityCountryMap,
     maxReviews, targetVolume, includePhone,
     nfxListSlugs, firmUrls, stages, roles, investorTypes, includeEmailPatterns,
-    onlyWithPitchForm, verifySmtp, aiEnrich,
+    onlyWithPitchForm, onlyGlobalFounders, verifySmtp, aiEnrich,
   } = parsed.data;
 
   const effectiveNiches =
@@ -155,8 +155,8 @@ router.post("/api/sessions", async (req: Request, res: Response) => {
   const effectiveCities = cities.length > 0 ? cities : ["Global"];
   const effectiveCountries = countries.length > 0 ? countries : ["Global"];
   const extraConfig = {
-    nfxListSlugs, firmUrls, stages, roles, investorTypes,
-    includeEmailPatterns, onlyWithPitchForm, verifySmtp, aiEnrich, cityCountryMap,
+    nfxListSlugs, firmUrls, stages, roles, investorTypes, businessNiches,
+    includeEmailPatterns, onlyWithPitchForm, onlyGlobalFounders, verifySmtp, aiEnrich, cityCountryMap,
   };
 
   const session = await createSession({
@@ -176,6 +176,7 @@ router.post("/api/sessions", async (req: Request, res: Response) => {
     userId,
     sourceType,
     niches,
+    businessNiches,
     cities,
     countries,
     cityCountryMap,
@@ -189,6 +190,7 @@ router.post("/api/sessions", async (req: Request, res: Response) => {
     investorTypes,
     includeEmailPatterns,
     onlyWithPitchForm,
+    onlyGlobalFounders,
     verifySmtp,
     aiEnrich,
   }).catch((err) => console.error(`[scraper] session ${session.id} failed:`, err.message));
@@ -306,10 +308,11 @@ router.post("/api/sessions/:id/restart", async (req: Request, res: Response) => 
     sessionId:    newSession.id,
     userId,
     sourceType,
-    niches:       sourceType === "google_maps" ? niches : niches.filter((n) => n !== sourceType),
+    niches:       sourceType === "google_maps" || sourceType === "all" ? niches : niches.filter((n) => n !== sourceType),
     cities:       sourceType === "google_maps" ? cities : cleanCities,
     countries:    countries.filter((c) => c !== "Global"),
     cityCountryMap,
+    businessNiches:     extra.businessNiches,
     maxReviews:   old.maxReviews,
     targetVolume: old.targetVolume,
     includePhone: old.includePhone === 1,
@@ -320,6 +323,7 @@ router.post("/api/sessions/:id/restart", async (req: Request, res: Response) => 
     investorTypes: extra.investorTypes,
     includeEmailPatterns: Boolean(extra.includeEmailPatterns),
     onlyWithPitchForm:    Boolean(extra.onlyWithPitchForm),
+    onlyGlobalFounders:   Boolean(extra.onlyGlobalFounders),
     verifySmtp:           extra.verifySmtp !== false,
     aiEnrich:             Boolean(extra.aiEnrich),
   }).catch((err) => console.error(`[scraper] restart session ${newSession.id} failed:`, err.message));
@@ -383,11 +387,15 @@ router.get("/api/sessions/:id/leads", async (req: Request, res: Response) => {
   const pitchFormOnly = req.query.pitchFormOnly === "true";
   const hasEmailOnly  = req.query.hasEmail === "true";
   const investorType  = String(req.query.investorType ?? "").trim();
+  const geoFocus      = String(req.query.geoFocus ?? "").trim();
 
   const conds = [eq(leads.sessionId, sessionId), eq(leads.userId, userId)];
   if (pitchFormOnly) conds.push(eq(leads.hasPitchForm, 1));
   if (hasEmailOnly) conds.push(isNotNull(leads.email), ne(leads.email, ""));
   if (investorType) conds.push(ilike(leads.investorType, `%${investorType}%`));
+  if (geoFocus === "global") conds.push(eq(leads.geoFocus, "global"));
+  else if (geoFocus === "regional") conds.push(eq(leads.geoFocus, "regional"));
+  else if (geoFocus === "unknown") conds.push(or(isNull(leads.geoFocus), eq(leads.geoFocus, "unknown"))!);
   const where = and(...conds);
 
   const [rows, cnt] = await Promise.all([
@@ -506,13 +514,46 @@ router.get("/api/leads/export", async (req: Request, res: Response) => {
   res.send(buildCSV(allLeads));
 });
 
+// ── Delete all data for the current user (leads + session history) ────────────
+// DELETE /api/leads            → wipes leads and sessions
+// DELETE /api/leads?keepSessions=true → wipes leads only
+router.delete("/api/leads", async (req: Request, res: Response) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+
+  try {
+    // Leads reference sessions (FK, no cascade) → delete leads first.
+    const deletedLeads = await db
+      .delete(leads)
+      .where(eq(leads.userId, userId))
+      .returning({ id: leads.id });
+
+    let deletedSessions = 0;
+    if (req.query.keepSessions !== "true") {
+      const rows = await db
+        .delete(scrapeSessions)
+        .where(eq(scrapeSessions.userId, userId))
+        .returning({ id: scrapeSessions.id });
+      deletedSessions = rows.length;
+    }
+
+    // Drop stale in-memory dedupe state so wiped firms can be scraped again.
+    clearInMemoryLeadState(userId);
+
+    res.json({ deletedLeads: deletedLeads.length, deletedSessions });
+  } catch (err) {
+    console.error("[api] delete leads failed:", err);
+    res.status(500).json({ message: "Failed to delete data" });
+  }
+});
+
 // ─── CSV builder ──────────────────────────────────────────────────────────────
 type LeadRow = typeof leads.$inferSelect;
 
 function buildCSV(rows: LeadRow[]): string {
   const header = [
     "Source", "Niche", "Name", "Role / Title", "Firm / Company", "Investor Type",
-    "Stages", "Sectors", "Check Size", "Fund Size",
+    "Accepts Global Founders", "Stages", "Sectors", "Check Size", "Fund Size",
     "City", "Country", "Address", "Phone",
     "Email", "Email Source", "Email Status", "Email Verified",
     "Has Pitch Form", "Pitch Form URL",
@@ -527,6 +568,13 @@ function buildCSV(rows: LeadRow[]): string {
     csv(l.roleTitle ?? ""),
     csv(l.firmName ?? ""),
     csv(l.investorType ?? ""),
+    csv(
+      l.geoFocus === "global"
+        ? "Yes"
+        : l.geoFocus === "regional"
+          ? "No — region only"
+          : "Unknown",
+    ),
     csv(l.stages ?? ""),
     csv(l.sectors ?? ""),
     csv(l.checkSize ?? ""),
