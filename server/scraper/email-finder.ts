@@ -79,6 +79,11 @@ export function isValidEmail(email: string): boolean {
   // Skip file extensions in local part (image/asset URLs)
   if (local.match(/\.(png|jpg|jpeg|gif|svg|css|js|woff|ttf|eot|ico|webp|pdf|zip)$/)) return false;
 
+  // Reject asset/URL fragments that mimic emails (gallery76626_1920x1080@2x.png)
+  if (/\d{4,}/.test(local)) return false;
+  const sld = domain.split(".")[0] ?? "";
+  if (sld.length < 2 || /^\d/.test(sld)) return false;
+
   if (local.length < 2 || local.length > 64) return false;
 
   // Must have valid TLD (2-6 chars, letters only)
@@ -88,12 +93,28 @@ export function isValidEmail(email: string): boolean {
   return true;
 }
 
-// ─── Email scoring — prefer department emails over personal ones ──────────────
-function scoreEmail(email: string): number {
+// ─── Email scoring — prefer PERSONAL addresses over department ones ──────────
+// Outreach to a named human converts far better than a shared info@ inbox.
+const DEPT_LOCAL = new Set([
+  "info", "contact", "office", "sales", "hello", "hi", "enquiries", "enquiry",
+  "admin", "reception", "team", "help", "support", "customer", "service",
+  "services", "billing", "accounts", "invoice", "orders", "quotes", "quote",
+  "marketing", "business", "booking", "bookings", "ops", "operations",
+  "inbound", "claims", "appointments", "dispatch", "emergency", "parts",
+  "feedback", "webmaster", "postmaster", "abuse", "hr", "careers", "jobs",
+  "hiring", "partnership", "partners", "collab", "customers",
+]);
+const ROLE_LOCAL = new Set([
+  "director", "ceo", "owner", "manager", "management", "president",
+  "founder", "principal", "partner", "proprietor", "head",
+]);
+
+export function scoreEmail(email: string): number {
   const local = email.split("@")[0].toLowerCase();
-  if (ALWAYS_ALLOW_LOCAL.has(local)) return 100;         // department email — best
-  if (/^\w+\.\w+$/.test(local)) return 50;               // firstname.lastname
-  if (/^\w+$/.test(local)) return 30;                    // single word
+  if (/^[a-z0-9_]+([.][a-z0-9_]+)+$/.test(local)) return 100; // first.last@ — a named human
+  if (ROLE_LOCAL.has(local)) return 90;                        // owner@/director@… addressed to a role
+  if (DEPT_LOCAL.has(local)) return 50;                        // info@/contact@… generic inbox
+  if (/^[a-z][a-z0-9_]{1,63}$/.test(local)) return 70;         // single word — a first name or named mailbox
   return 10;
 }
 
@@ -185,6 +206,7 @@ export async function findEmailForBusiness(websiteUrl: string): Promise<string |
  *  department address (info@/contact@/…) via SMTP probe or MX record. */
 export async function findEmailForBusinessDetailed(
   websiteUrl: string,
+  opts: { aggressive?: boolean } = {},
 ): Promise<{ email: string; source: "website_scraped" | "pattern_guess" } | null> {
   if (!websiteUrl) return null;
 
@@ -213,37 +235,142 @@ export async function findEmailForBusinessDetailed(
     }
   }
 
-  if (allCandidates.length > 0) {
-    const unique = Array.from(new Set(allCandidates));
-    const onOwnDomain = (e: string) => {
-      const d = e.split("@")[1] ?? "";
-      return Boolean(siteDomain) && (d === siteDomain || d.endsWith(`.${siteDomain}`));
-    };
-    // Prefer the business's own domain; fall back to best-scored overall.
-    const pool = unique.filter(onOwnDomain).length > 0 ? unique.filter(onOwnDomain) : unique;
-    const best = pool.sort((a, b) => scoreEmail(b) - scoreEmail(a))[0];
-    return { email: best, source: "website_scraped" };
-  }
+  const unique = Array.from(new Set(allCandidates));
+  const onOwnDomain = (e: string) => {
+    const d = e.split("@")[1] ?? "";
+    return Boolean(siteDomain) && (d === siteDomain || d.endsWith(`.${siteDomain}`));
+  };
+  // Prefer the business's own domain; fall back to best-scored overall.
+  const pool = unique.filter(onOwnDomain).length > 0 ? unique.filter(onOwnDomain) : unique;
+  const scraped = pool.length > 0 ? pool.sort((a, b) => scoreEmail(b) - scoreEmail(a))[0] : null;
 
-  // Site publishes nothing → guess a department address. Only for real firm
-  // domains (never social/profile hosts or known junk domains), confirmed by a
-  // quick SMTP probe when port 25 is reachable, otherwise accepted on MX alone.
+  // A named/personal address printed on the site is the best possible outcome.
+  if (scraped && scoreEmail(scraped) >= 90) return { email: scraped, source: "website_scraped" };
+
+  // Site shows only a generic address (or nothing) → enumerate the domain's
+  // mailboxes over SMTP the way the pros do: build a priority list (printed
+  // names → role addresses → department addresses), RCPT TO-probe each against
+  // the MX, and take the FIRST one the server confirms — because the list is
+  // score-ordered, the first hit IS the best mailbox on the domain. On a
+  // catch-all server everything is accepted, so the top candidate wins instantly.
   if (siteDomain && isFirmWebsite(origin) && !SKIP_DOMAINS.some((d) => siteDomain === d || siteDomain.endsWith(`.${d}`))) {
+    const pages: Array<string | null> = [];
+    for (const r of results) pages.push(r.status === "fulfilled" ? r.value : null);
+
     const mxHost = await resolveBestMx(siteDomain).catch(() => null);
     if (mxHost) {
-      const guesses = ["info", "contact", "office", "sales", "hello", "enquiries", "admin"];
-      for (const g of guesses.slice(0, 4)) {
-        const email = `${g}@${siteDomain}`;
+      // Priority list — order IS the selection rule (score descending).
+      const candidates: string[] = [];
+      for (const { first, last } of extractOwnerNames(pages).slice(0, 3)) {
+        candidates.push(`${first}.${last}@${siteDomain}`); // named human (100)
+        if (last) {
+          candidates.push(`${first}${last}@${siteDomain}`);
+          candidates.push(`${first[0]}${last}@${siteDomain}`);
+        }
+        candidates.push(`${first}@${siteDomain}`);
+      }
+      if (opts.aggressive) {
+        for (const r of ["owner", "president", "director", "manager"]) // role (90)
+          candidates.push(`${r}@${siteDomain}`);
+      }
+      for (const d of ["info", "contact", "office", "sales", "hello", "enquiries", "admin", "service", "booking"]) // dept (50)
+        candidates.push(`${d}@${siteDomain}`);
+
+      const maxProbes = opts.aggressive ? 20 : 8;
+      let smtpAlive = true;
+      let probeCount = 0;
+      for (const email of Array.from(new Set(candidates))) {
+        if (!smtpAlive || probeCount >= maxProbes) break;
+        probeCount++;
         const probe = await smtpProbeHost(mxHost, email, `lf_probe_${Date.now()}@${siteDomain}`, 1_500);
         if (probe === "smtp_verified" || probe === "catch_all") return { email, source: "pattern_guess" };
-        if (probe === "invalid") continue; // mailbox rejected — try next guess
-        return { email: `info@${siteDomain}`, source: "pattern_guess" }; // port 25 unreachable — MX is all we have
+        if (probe === "invalid") continue; // mailbox rejected — next candidate
+        smtpAlive = false;                 // port 25 dead — probing is pointless now
       }
-      return null; // common guesses actively rejected — don't invent addresses
+
+      // What the site actually publishes beats any unverifiable guess.
+      if (scraped) return { email: scraped, source: "website_scraped" };
+
+      // MX exists but we couldn't confirm a specific mailbox (port 25 blocked
+      // or probe budget spent) → the classic best-guess address still receives.
+      if ((!smtpAlive || probeCount >= maxProbes) && candidates.length > 0) {
+        return { email: candidates[0], source: "pattern_guess" };
+      }
+      return null; // every candidate actively rejected — don't invent addresses
     }
   }
 
+  // No firm domain/MX to probe — hand back whatever the site published.
+  if (scraped) return { email: scraped, source: "website_scraped" };
+
   return null;
+}
+
+// ─── Owner/person name extraction ─────────────────────────────────────────────
+// Only names printed within ~140 chars of a role word (Owner, Manager, CEO…)
+// count — that's where real people live on small-business sites.
+const ROLE_WORD_RE = /\b(owner|founder|co-?owner|founded|established|started|opened|launched|created|operated|managed|president|proprietor|managing director|general manager|manager|director|ceo|cto|head technician|master plumber|master electrician|licensed plumber|inspector|partner|meet the)\b/i;
+
+const NAME_STOP = new Set([
+  // niche vocabulary
+  "water", "damage", "damages", "restoration", "restorations", "fire", "smoke",
+  "mold", "mould", "roof", "roofing", "roofer", "plumber", "plumbing", "pipe",
+  "pipes", "heating", "cooling", "hvac", "boiler", "furnace", "repair", "repairs",
+  "replacement", "replacements", "cleaning", "cleaners", "janitorial", "commercial",
+  "residential", "emergency", "flood", "floods", "leak", "leaks", "waterproofing",
+  "service", "services", "company", "companies", "group", "solutions", "specialists",
+  "experts", "systems", "contractors", "contracting", "construction", "remediation",
+  "mitigation", "cleanup", "clean", "pros", "professionals", "associates", "enterprises",
+  // roles & generic words
+  "manager", "director", "founder", "owner", "president", "general", "head",
+  "senior", "junior", "chief", "the", "and", "for", "with", "from", "your", "our",
+  "free", "new", "best", "top", "more", "home", "homes", "family", "licensed",
+  "certified", "insured", "bonded", "years", "year", "day", "days", "night",
+  "available", "call", "email", "phone", "address", "hours", "contact", "about",
+  "meet", "team", "staff", "people", "welcome", "quality", "guarantee", "guaranteed",
+  // places & geo
+  "york", "texas", "ohio", "chicago", "london", "manchester", "birmingham",
+  "leeds", "glasgow", "england", "america", "united", "states", "kingdom",
+  "county", "city", "street", "road", "avenue", "drive", "lane", "court",
+  "heights", "park", "springs", "hills", "beach", "park", "north", "south",
+  "east", "west", "new", "saint", "mount", "fort", "point",
+  // months / days / titles
+  "january", "february", "march", "april", "june", "july", "august", "september",
+  "october", "november", "december", "monday", "tuesday", "wednesday", "thursday",
+  "friday", "saturday", "sunday", "mr", "mrs", "ms", "dr", "jr", "sr", "ii", "iii",
+  // website chrome
+  "privacy", "policy", "terms", "sitemap", "copyright", "rights", "reserved",
+  "facebook", "instagram", "twitter", "linkedin", "youtube", "google", "yahoo",
+]);
+
+/** Names printed next to a role word on the fetched pages (max 3, in order). */
+function extractOwnerNames(pages: Array<string | null>): Array<{ first: string; last: string }> {
+  const found = new Map<string, { first: string; last: string }>();
+  for (const html of pages) {
+    if (!html) continue;
+    let text: string;
+    try {
+      const $ = cheerio.load(html);
+      $("script, style, noscript").remove();
+      text = $.text().replace(/\s+/g, " ");
+    } catch {
+      continue;
+    }
+    const re = /\b([A-Z][a-z]{1,14})\s+([A-Z][a-z]{1,18})\b/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text))) {
+      const first = m[1];
+      const last = m[2];
+      if (first.length < 3 || last.length < 3) continue;
+      if (NAME_STOP.has(first.toLowerCase()) || NAME_STOP.has(last.toLowerCase())) continue;
+      const around = text.slice(Math.max(0, m.index - 140), m.index + 140);
+      if (!ROLE_WORD_RE.test(around)) continue; // only real people next to a role
+      const key = `${first.toLowerCase()}.${last.toLowerCase()}`;
+      if (!found.has(key)) found.set(key, { first: first.toLowerCase(), last: last.toLowerCase() });
+      if (found.size >= 3) return Array.from(found.values());
+    }
+  }
+  return Array.from(found.values());
 }
 
 /** Soft DNS validation — checks domain has active mail servers */

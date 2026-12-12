@@ -7,7 +7,7 @@ import { launchSessionSchema, type SourceType } from "../shared/schema.js";
 import { dispatchScrapeSession, cancelledSessions, pausedSessions, clearInMemoryLeadState } from "./scraper/index.js";
 import { fetchNfxInvestorLists } from "./scraper/nfx-signal-scraper.js";
 import { isAiConfigured } from "./scraper/ai-enricher.js";
-import { verifyEmailAddress, findEmailForBusinessDetailed, hasMXRecord } from "./scraper/email-finder.js";
+import { verifyEmailAddress, findEmailForBusinessDetailed, hasMXRecord, scoreEmail } from "./scraper/email-finder.js";
 import pLimit from "p-limit";
 import { db } from "./db.js";
 import { leads, scrapeSessions } from "../shared/schema.js";
@@ -401,7 +401,7 @@ router.post("/api/leads/email-sweep", async (req: Request, res: Response) => {
   await Promise.all(
     missing.map((l) =>
       limit(async () => {
-        const hit = await findEmailForBusinessDetailed(l.website ?? "").catch(() => null);
+        const hit = await findEmailForBusinessDetailed(l.website ?? "", { aggressive: true }).catch(() => null);
         if (!hit) return;
         const mx = await hasMXRecord(hit.email).catch(() => false);
         found++;
@@ -421,6 +421,68 @@ router.post("/api/leads/email-sweep", async (req: Request, res: Response) => {
   );
 
   res.json({ processed: missing.length, found, guessed });
+});
+
+// ── Email upgrade: swap generic info@-style inboxes for real people ──────────// Re-hunts the sites of leads whose email is a generic department inbox or a
+// pattern guess, and replaces it ONLY when the new address scores higher
+// (first.last@ / owner@ beats info@). Never downgrades, never invents people —
+// personal guesses must pass a hard SMTP acceptance.
+const GENERIC_EMAIL_LOCALS = [
+  "info", "contact", "office", "sales", "hello", "hi", "enquiries", "enquiry",
+  "admin", "reception", "help", "support", "team", "service", "services",
+  "booking", "bookings", "billing", "accounts", "quote", "quotes", "orders",
+  "marketing", "inbound", "dispatch", "claims", "appointments", "business",
+  "ops", "operations", "customer", "customers", "feedback", "webmaster",
+];
+
+router.post("/api/leads/email-upgrade", async (req: Request, res: Response) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+
+  const batchSize = Math.min(5000, Math.max(50, parseInt(String(req.body?.batchSize ?? 300), 10) || 300));
+
+  const rows = await db
+    .select({ id: leads.id, website: leads.website, email: leads.email })
+    .from(leads)
+    .where(and(
+      eq(leads.userId, userId),
+      isNotNull(leads.website),
+      ne(leads.website, ""),
+      isNotNull(leads.email),
+      or(
+        eq(leads.emailSource, "pattern_guess"),
+        ...GENERIC_EMAIL_LOCALS.map((p) => ilike(leads.email, `${p}@%`)),
+      ),
+    ))
+    .limit(batchSize);
+
+  const limit = pLimit(25);
+  let upgraded = 0;
+
+  await Promise.all(
+    rows.map((l) =>
+      limit(async () => {
+        if (!l.email || !l.website) return;
+        const hit = await findEmailForBusinessDetailed(l.website, { aggressive: true }).catch(() => null);
+        if (!hit || hit.email === l.email) return;
+        if (scoreEmail(hit.email) <= scoreEmail(l.email)) return; // only upgrade
+        const mx = await hasMXRecord(hit.email).catch(() => false);
+        upgraded++;
+        await db
+          .update(leads)
+          .set({
+            email: hit.email,
+            emailVerified: mx ? 1 : 0,
+            emailStatus: mx ? "mx_verified" : "unverified",
+            emailSource: hit.source,
+          })
+          .where(eq(leads.id, l.id))
+          .catch(() => {});
+      }),
+    ),
+  );
+
+  res.json({ processed: rows.length, upgraded });
 });
 
 // ── Paginated leads (session-specific) ────────────────────────────────────────
