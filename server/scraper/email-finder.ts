@@ -176,6 +176,16 @@ const CONTACT_PATHS = [
 ];
 
 export async function findEmailForBusiness(websiteUrl: string): Promise<string | null> {
+  const detailed = await findEmailForBusinessDetailed(websiteUrl);
+  return detailed?.email ?? null;
+}
+
+/** Like findEmailForBusiness but also reports HOW the address was obtained —
+ *  "pattern_guess" means the site published nothing and we confirmed a
+ *  department address (info@/contact@/…) via SMTP probe or MX record. */
+export async function findEmailForBusinessDetailed(
+  websiteUrl: string,
+): Promise<{ email: string; source: "website_scraped" | "pattern_guess" } | null> {
   if (!websiteUrl) return null;
 
   let base: URL;
@@ -186,32 +196,50 @@ export async function findEmailForBusiness(websiteUrl: string): Promise<string |
   }
 
   const origin = base.origin;
+  const siteDomain = extractDomain(origin);
 
-  // Fetch homepage + first 5 contact paths all in parallel for maximum speed
-  const priorityUrls = [origin, ...CONTACT_PATHS.slice(0, 5).map((p) => `${origin}${p}`)];
+  // Homepage + ALL contact paths in one parallel round (7s budget) — small
+  // business sites bury their address in the footer/contact page, and the old
+  // sequential second pass routinely blew the caller's 18s timeout.
+  const urls = [origin, ...CONTACT_PATHS.map((p) => `${origin}${p}`)];
+  const results = await Promise.allSettled(urls.map((u) => fetchPage(u, 7000)));
 
-  const results = await Promise.allSettled(priorityUrls.map((u) => fetchPage(u, 4000)));
-
-  // Collect all candidate emails from all pages, then pick the best-scored one
+  // extractAllEmailsFromHtml keeps footer/header text (where most small
+  // businesses print their address) and decodes "info [at] domain [dot] com".
   const allCandidates: string[] = [];
   for (const result of results) {
     if (result.status === "fulfilled" && result.value) {
-      const emails = extractEmailsFromHtml(result.value);
-      allCandidates.push(...emails);
+      allCandidates.push(...extractAllEmailsFromHtml(result.value));
     }
   }
 
   if (allCandidates.length > 0) {
-    const best = allCandidates.sort((a, b) => scoreEmail(b) - scoreEmail(a))[0];
-    return best;
+    const unique = Array.from(new Set(allCandidates));
+    const onOwnDomain = (e: string) => {
+      const d = e.split("@")[1] ?? "";
+      return Boolean(siteDomain) && (d === siteDomain || d.endsWith(`.${siteDomain}`));
+    };
+    // Prefer the business's own domain; fall back to best-scored overall.
+    const pool = unique.filter(onOwnDomain).length > 0 ? unique.filter(onOwnDomain) : unique;
+    const best = pool.sort((a, b) => scoreEmail(b) - scoreEmail(a))[0];
+    return { email: best, source: "website_scraped" };
   }
 
-  // Second pass — remaining paths sequentially (only if first pass failed)
-  for (const path of CONTACT_PATHS.slice(5)) {
-    const html = await fetchPage(`${origin}${path}`, 3000);
-    if (html) {
-      const emails = extractEmailsFromHtml(html);
-      if (emails.length > 0) return emails[0];
+  // Site publishes nothing → guess a department address. Only for real firm
+  // domains (never social/profile hosts or known junk domains), confirmed by a
+  // quick SMTP probe when port 25 is reachable, otherwise accepted on MX alone.
+  if (siteDomain && isFirmWebsite(origin) && !SKIP_DOMAINS.some((d) => siteDomain === d || siteDomain.endsWith(`.${d}`))) {
+    const mxHost = await resolveBestMx(siteDomain).catch(() => null);
+    if (mxHost) {
+      const guesses = ["info", "contact", "office", "sales", "hello", "enquiries", "admin"];
+      for (const g of guesses.slice(0, 4)) {
+        const email = `${g}@${siteDomain}`;
+        const probe = await smtpProbeHost(mxHost, email, `lf_probe_${Date.now()}@${siteDomain}`, 1_500);
+        if (probe === "smtp_verified" || probe === "catch_all") return { email, source: "pattern_guess" };
+        if (probe === "invalid") continue; // mailbox rejected — try next guess
+        return { email: `info@${siteDomain}`, source: "pattern_guess" }; // port 25 unreachable — MX is all we have
+      }
+      return null; // common guesses actively rejected — don't invent addresses
     }
   }
 

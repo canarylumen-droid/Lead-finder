@@ -7,7 +7,7 @@ import { launchSessionSchema, type SourceType } from "../shared/schema.js";
 import { dispatchScrapeSession, cancelledSessions, pausedSessions, clearInMemoryLeadState } from "./scraper/index.js";
 import { fetchNfxInvestorLists } from "./scraper/nfx-signal-scraper.js";
 import { isAiConfigured } from "./scraper/ai-enricher.js";
-import { verifyEmailAddress } from "./scraper/email-finder.js";
+import { verifyEmailAddress, findEmailForBusinessDetailed, hasMXRecord } from "./scraper/email-finder.js";
 import pLimit from "p-limit";
 import { db } from "./db.js";
 import { leads, scrapeSessions } from "../shared/schema.js";
@@ -372,6 +372,55 @@ router.post("/api/sessions/:id/verify-emails", async (req: Request, res: Respons
   );
 
   res.json({ checked, valid: validCount, smtpVerified, catchAll, invalid });
+});
+
+// ── Email sweep: hunt emails for every lead still missing one ────────────────
+// Runs the improved finder (footer + obfuscation + own-domain preference) and,
+// when the site publishes nothing, a probed department-address guess (info@…).
+router.post("/api/leads/email-sweep", async (req: Request, res: Response) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+
+  const batchSize = Math.min(5000, Math.max(50, parseInt(String(req.body?.batchSize ?? 400), 10) || 400));
+
+  const missing = await db
+    .select({ id: leads.id, website: leads.website })
+    .from(leads)
+    .where(and(
+      eq(leads.userId, userId),
+      or(isNull(leads.email), eq(leads.email, "")),
+      isNotNull(leads.website),
+      ne(leads.website, ""),
+    ))
+    .limit(batchSize);
+
+  const limit = pLimit(25);
+  let found = 0;
+  let guessed = 0;
+
+  await Promise.all(
+    missing.map((l) =>
+      limit(async () => {
+        const hit = await findEmailForBusinessDetailed(l.website ?? "").catch(() => null);
+        if (!hit) return;
+        const mx = await hasMXRecord(hit.email).catch(() => false);
+        found++;
+        if (hit.source === "pattern_guess") guessed++;
+        await db
+          .update(leads)
+          .set({
+            email: hit.email,
+            emailVerified: mx ? 1 : 0,
+            emailStatus: mx ? "mx_verified" : "unverified",
+            emailSource: hit.source,
+          })
+          .where(eq(leads.id, l.id))
+          .catch(() => {});
+      }),
+    ),
+  );
+
+  res.json({ processed: missing.length, found, guessed });
 });
 
 // ── Paginated leads (session-specific) ────────────────────────────────────────

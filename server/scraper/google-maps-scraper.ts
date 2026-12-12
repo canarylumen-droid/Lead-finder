@@ -193,6 +193,12 @@ async function scrapeQuery(opts: {
       viewport:  { width: 1280, height: 900 },
       locale:    "en-US",
     });
+    // Google serves a consent interstitial ("Before you continue to Google Maps")
+    // to this IP/region. Pre-set consent cookies so Maps loads directly.
+    await context.addCookies([
+      { name: "SOCS",    value: "CAISEKgDEhIaAB", domain: ".google.com", path: "/" },
+      { name: "CONSENT", value: "PENDING+999",    domain: ".google.com", path: "/" },
+    ]);
   } catch (ctxErr: any) {
     console.log(`[scraper] context error (browser down?): ${ctxErr?.message?.slice(0, 80)}`);
     return;
@@ -204,10 +210,22 @@ async function scrapeQuery(opts: {
     const gotoResult = await withTimeout(page.goto(url, { waitUntil: "domcontentloaded", timeout: 25_000 }), 30_000, null);
     if (!gotoResult) { console.log(`[scraper] goto timeout: ${query}`); return; }
 
-    // Accept consent if present
+    // Fallback: if the consent page still appears, click "Accept all". There are
+    // TWO matching buttons — without .first() Playwright's strict mode throws,
+    // the error was swallowed, and every query silently returned 0 leads.
     try {
-      const btn = page.locator('button[aria-label="Accept all"]');
-      if (await btn.isVisible({ timeout: 2_000 })) { await btn.click(); await page.waitForTimeout(500); }
+      const onConsent =
+        page.url().includes("consent.google.com") ||
+        (await page.title().catch(() => "")).includes("Before you continue");
+      if (onConsent) {
+        const btn = page
+          .locator('button[aria-label="Accept all"], button:has-text("Accept all")')
+          .first();
+        if (await btn.isVisible({ timeout: 3_000 }).catch(() => false)) {
+          await btn.click({ timeout: 5_000 }).catch(() => {});
+          await page.waitForTimeout(1_000);
+        }
+      }
     } catch (_) {}
 
     let feedLoaded = true;
