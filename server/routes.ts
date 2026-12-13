@@ -392,6 +392,9 @@ router.post("/api/leads/email-sweep", async (req: Request, res: Response) => {
       isNotNull(leads.website),
       ne(leads.website, ""),
     ))
+    // Random order: without it every call re-samples the same exhausted rows
+    // at the head of the heap (rows only rotate on UPDATE), stalling the pass.
+    .orderBy(sql`random()`)
     .limit(batchSize);
 
   const limit = pLimit(25);
@@ -454,6 +457,9 @@ router.post("/api/leads/email-upgrade", async (req: Request, res: Response) => {
         ...GENERIC_EMAIL_LOCALS.map((p) => ilike(leads.email, `${p}@%`)),
       ),
     ))
+    // Random order — same stall fix as email-sweep: walk the whole matching
+    // set across rounds instead of re-reading the same exhausted first-N rows.
+    .orderBy(sql`random()`)
     .limit(batchSize);
 
   const limit = pLimit(25);
