@@ -12,7 +12,7 @@ import { enrichBusinessContact } from "./scraper/contact-enricher.js";
 import pLimit from "p-limit";
 import { db } from "./db.js";
 import { leads, scrapeSessions } from "../shared/schema.js";
-import { eq, and, desc, or, ilike, sql, isNotNull, isNull, ne } from "drizzle-orm";
+import { eq, and, desc, or, ilike, sql, isNotNull, isNull, ne, gt, asc } from "drizzle-orm";
 import { z } from "zod";
 import os from "os";
 
@@ -508,6 +508,27 @@ router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => 
   const requestedSessionId = parseInt(String(req.body?.sessionId ?? ""), 10);
   const sessionId = Number.isFinite(requestedSessionId) ? requestedSessionId : null;
 
+  // Targeted backfill: only touch rows where `missing` is still empty, and walk
+  // them with an id cursor (`afterId`) so a caller can loop until processed=0
+  // without ever re-reading a row it already attempted.
+  //   "empty" = no name, no phone, no founding year and no email at all.
+  const missing = String(req.body?.missing ?? "").trim();
+  const hasCursor = req.body?.afterId !== undefined && req.body?.afterId !== null;
+  const afterIdRaw = parseInt(String(req.body?.afterId ?? "0"), 10);
+  const afterId = Number.isFinite(afterIdRaw) && afterIdRaw > 0 ? afterIdRaw : 0;
+  const MISSING_COLUMNS: Record<string, ReturnType<typeof isNull>> = {
+    contactName: isNull(leads.contactName),
+    contactPhone: isNull(leads.contactPhone),
+    businessStarted: isNull(leads.businessStarted),
+    email: isNull(leads.email),
+    empty: and(
+      isNull(leads.contactName),
+      isNull(leads.contactPhone),
+      isNull(leads.businessStarted),
+      isNull(leads.email),
+    )!,
+  };
+
   const conds = [
     eq(leads.userId, userId),
     isNotNull(leads.website),
@@ -515,6 +536,8 @@ router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => 
   ];
   if (sessionId !== null) conds.push(eq(leads.sessionId, sessionId));
   if (!force) conds.push(isNull(leads.contactEnrichedAt));
+  if (MISSING_COLUMNS[missing]) conds.push(MISSING_COLUMNS[missing]);
+  if (hasCursor) conds.push(gt(leads.id, afterId));
 
   const rows = await db
     .select({
@@ -527,12 +550,12 @@ router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => 
     })
     .from(leads)
     .where(and(...conds))
-    // Random order — same stall fix as email-sweep: walk the whole matching
-    // set across rounds instead of re-reading the same exhausted first-N rows.
-    .orderBy(sql`random()`)
+    // Cursor mode pages strictly forward through ids (never repeats a row);
+    // otherwise random order walks the whole matching set across rounds.
+    .orderBy(hasCursor ? asc(leads.id) : sql`random()`)
     .limit(batchSize);
 
-  const limit = pLimit(12);
+  const limit = pLimit(20);
   let processed = 0;
   let people = 0;
   let directPhones = 0;
@@ -603,7 +626,15 @@ router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => 
     ),
   );
 
-  res.json({ processed, people, directPhones, founded, emails });
+  res.json({
+    processed,
+    people,
+    directPhones,
+    founded,
+    emails,
+    // Cursor position for the next call (pass the same `afterId` key back).
+    lastId: rows.length > 0 ? rows[rows.length - 1].id : afterId,
+  });
 });
 
 // ── Paginated leads (session-specific) ────────────────────────────────────────
@@ -672,6 +703,10 @@ router.get("/api/stats", async (req: Request, res: Response) => {
       peopleNamed:    sql<number>`cast(count(${leads.contactName}) as int)`,
       directPhones:   sql<number>`cast(count(${leads.contactPhone}) as int)`,
       withFounded:    sql<number>`cast(count(${leads.businessStarted}) as int)`,
+      enriched:       sql<number>`cast(count(${leads.contactEnrichedAt}) as int)`,
+      missingName:    sql<number>`cast(coalesce(sum(case when ${leads.contactName} is null then 1 else 0 end), 0) as int)`,
+      missingPhone:   sql<number>`cast(coalesce(sum(case when ${leads.contactPhone} is null then 1 else 0 end), 0) as int)`,
+      missingAge:     sql<number>`cast(coalesce(sum(case when ${leads.businessStarted} is null then 1 else 0 end), 0) as int)`,
     })
     .from(leads)
     .where(eq(leads.userId, userId));
@@ -680,6 +715,7 @@ router.get("/api/stats", async (req: Request, res: Response) => {
     totalLeads: 0, totalEmails: 0, totalPhones: 0, verifiedEmails: 0,
     totalReviews: 0, avgReviews: 0, withWebsite: 0, withMapsUrl: 0,
     peopleNamed: 0, directPhones: 0, withFounded: 0,
+    enriched: 0, missingName: 0, missingPhone: 0, missingAge: 0,
   });
 });
 

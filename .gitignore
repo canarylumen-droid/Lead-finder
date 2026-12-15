@@ -7,6 +7,7 @@ vite.config.ts.*
 .env.*
 !.env.example
 .pgdata/
+.pgdata.repair/
 logs/
 tmp/
 out-tsc/
