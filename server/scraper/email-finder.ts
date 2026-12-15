@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import { promises as dns } from "dns";
 import net from "net";
-import { extractPersonCandidatesFromHtml } from "./person-extractor.js";
+import { extractPersonCandidatesFromHtml, isLikelyPersonName } from "./person-extractor.js";
 
 // ─── Department emails that always reply — never filter these ─────────────────
 // Even if the domain is generic (gmail/outlook), these local parts are legit contacts.
@@ -118,6 +118,7 @@ const DEPT_LOCAL = new Set([
   "inbound", "claims", "appointments", "dispatch", "emergency", "parts",
   "feedback", "webmaster", "postmaster", "abuse", "hr", "careers", "jobs",
   "hiring", "partnership", "partners", "collab", "customers",
+  "frontdesk", "front", "desk", "general", "corporate", "main", "mail",
 ]);
 const ROLE_LOCAL = new Set([
   "director", "ceo", "owner", "manager", "management", "president",
@@ -165,8 +166,55 @@ export function classifyEmailType(
 
   if (ROLE_LOCAL.has(local) || ROLE_LOCAL.has(compact)) return "role";
   if (DEPT_LOCAL.has(local) || DEPT_LOCAL.has(compact)) return "department";
+  // Compound locals: sales.team@ / info.desk@ are department mailboxes even
+  // though they look like first.last — check every part before accepting.
+  const parts = local.split(/[._-]/);
+  if (parts.length > 1) {
+    if (parts.some((p) => ROLE_LOCAL.has(p))) return "role";
+    if (parts.some((p) => DEPT_LOCAL.has(p))) return "department";
+  }
   if (/^[a-z]+[._-][a-z]+$/.test(local)) return "personal";
   return "generic";
+}
+
+/**
+ * Department/office inboxes (info@, support@, frontdesk@…) are shared company
+ * mailboxes, not a person. They are never stored as a lead's email — the
+ * address is parked in `generic_email` instead and the row keeps being re-hunted
+ * for a real personal address.
+ */
+export function isGenericEmail(email: string): boolean {
+  const local = (email.split("@")[0] ?? "").toLowerCase();
+  const compact = local.replace(/[^a-z0-9]/g, "");
+  if (DEPT_LOCAL.has(local) || DEPT_LOCAL.has(compact)) return true;
+  // sales.team@ / info.desk@ — a department word in any part disqualifies it.
+  return local.split(/[._-]/).some((p) => DEPT_LOCAL.has(p));
+}
+
+/**
+ * Derive a person's name from a named mailbox: `john.smith@…` → "John Smith".
+ * Only dotted/underscored first.last shapes qualify, the result must pass the
+ * person-name filter, and department/role words (sales.team@, info.desk@) are
+ * rejected so a shared mailbox never becomes a "person".
+ */
+export function nameFromEmail(email: string): string | null {
+  const local = (email.split("@")[0] ?? "").toLowerCase();
+  if (!/^[a-z]+[._-][a-z]+([._-][a-z]+)?$/.test(local)) return null;
+  const parts = local.split(/[._-]/);
+  if (parts.some((p) => DEPT_LOCAL.has(p) || ROLE_LOCAL.has(p))) return null;
+  const name = parts
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+  return isLikelyPersonName(name) ? name : null;
+}
+
+/** personal > role > generic > department — candidate ranking for mailboxes. */
+export function emailTypeRank(
+  email: string,
+  person?: { first?: string | null; last?: string | null } | null,
+): number {
+  const type = classifyEmailType(email, person);
+  return type === "personal" ? 3 : type === "role" ? 2 : type === "generic" ? 1 : 0;
 }
 
 /** Boost mailboxes that match a name printed next to an owner/founder role. */
@@ -378,18 +426,24 @@ export async function findEmailForBusinessDetailed(
   const pool = unique.filter(isUsable);
   const ownerNames = extractOwnerNames(pages, opts.businessName ?? null);
 
-  // Rank published addresses with a large boost for mailboxes that match a
-  // named owner/founder — a real person always beats info@ when both exist.
+  // Rank published addresses: personal > role > generic > department, and
+  // within a tier by score — a real person always beats info@, and a named
+  // mailbox (john.smith@) never loses to a compound dept one (sales.team@).
+  const topOwner = ownerNames[0] ?? null;
   const scrapedRanked = pool
-    .map((email) => ({ email, score: scoreEmail(email) + ownerEmailBonus(email, ownerNames) }))
-    .sort((a, b) => b.score - a.score);
+    .map((email) => ({
+      email,
+      score: scoreEmail(email) + ownerEmailBonus(email, ownerNames),
+      rank: emailTypeRank(email, topOwner ? { first: topOwner.first, last: topOwner.last } : null),
+    }))
+    .sort((a, b) => b.rank - a.rank || b.score - a.score);
   const scraped = scrapedRanked[0]?.email ?? null;
   const scrapedScore = scrapedRanked[0]?.score ?? 0;
 
   // A named/personal address printed on the site is the best possible outcome.
   // Role mailboxes (owner@/director@) do NOT stop here — we still try to learn
   // the actual human's name and enumerate their mailbox below.
-  if (scraped && scrapedScore >= 100) return { email: scraped, source: "website_scraped" };
+  if (scraped && scrapedScore >= 100 && !isGenericEmail(scraped)) return { email: scraped, source: "website_scraped" };
 
   // Site shows only a generic address (or nothing) → enumerate the domain's
   // mailboxes over SMTP the way the pros do: build a priority list (printed
@@ -414,8 +468,9 @@ export async function findEmailForBusinessDetailed(
         for (const r of ["owner", "president", "director", "manager"]) // role (90)
           candidates.push(`${r}@${siteDomain}`);
       }
-      for (const d of ["info", "contact", "office", "sales", "hello", "enquiries", "admin", "service", "booking"]) // dept (50)
-        candidates.push(`${d}@${siteDomain}`);
+      // Department inboxes (info@/contact@…) are deliberately NOT probed: a
+      // shared company mailbox is never stored as a lead's email, so probing it
+      // would only burn the budget meant for named humans and role addresses.
 
       const maxProbes = opts.aggressive ? 14 : 8;
       let smtpAlive = true;
@@ -429,20 +484,23 @@ export async function findEmailForBusinessDetailed(
         smtpAlive = false;                 // port 25 dead — probing is pointless now
       }
 
-      // What the site actually publishes beats any unverifiable guess.
-      if (scraped) return { email: scraped, source: "website_scraped" };
+      // What the site actually publishes beats any unverifiable guess —
+      // unless it is a department inbox, which we never hand back.
+      if (scraped && !isGenericEmail(scraped)) return { email: scraped, source: "website_scraped" };
 
       // MX exists but we couldn't confirm a specific mailbox (port 25 blocked
       // or probe budget spent) → the classic best-guess address still receives.
       if ((!smtpAlive || probeCount >= maxProbes) && candidates.length > 0) {
-        return { email: candidates[0], source: "pattern_guess" };
+        const bestGuess = candidates.find((c) => !isGenericEmail(c));
+        if (bestGuess) return { email: bestGuess, source: "pattern_guess" };
       }
       return null; // every candidate actively rejected — don't invent addresses
     }
   }
 
-  // No firm domain/MX to probe — hand back whatever the site published.
-  if (scraped) return { email: scraped, source: "website_scraped" };
+  // No firm domain/MX to probe — hand back whatever the site published
+  // (department inboxes excluded: info@ is never a lead's email).
+  if (scraped && !isGenericEmail(scraped)) return { email: scraped, source: "website_scraped" };
 
   return null;
 }

@@ -160,6 +160,8 @@ async function saveLead(
         if (enrichment.contactPhone)  updates.contactPhone  = enrichment.contactPhone;
         if (enrichment.businessStarted) updates.businessStarted = enrichment.businessStarted;
         if (enrichment.yearsInBusiness !== null) updates.yearsInBusiness = enrichment.yearsInBusiness;
+        // info@/support@ found on the site → archive, never store as the email.
+        if (enrichment.genericEmail) updates.genericEmail = enrichment.genericEmail;
 
         if (enrichment.email) {
           const mx = await withTimeout(hasMXRecord(enrichment.email), 4_000, false);

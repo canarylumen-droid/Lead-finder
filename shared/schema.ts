@@ -59,6 +59,8 @@ export const leads = pgTable("leads", {
   emailSource: text("email_source"),
   emailStatus: text("email_status"),
   emailType: text("email_type"),
+  /** Department inbox (info@/support@…) parked here — never the main email. */
+  genericEmail: text("generic_email"),
   // People-first contact data (owner/founder enrichment from the website)
   contactName: text("contact_name"),
   contactRole: text("contact_role"),

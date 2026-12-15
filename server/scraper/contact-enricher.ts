@@ -8,8 +8,11 @@ import {
   findEmailForBusinessDetailed,
   isFirmWebsite,
   isFreeMailDomain,
+  isGenericEmail,
   isRelatedDomain,
+  nameFromEmail,
   scoreEmail,
+  emailTypeRank,
   CONTACT_PATHS,
   type EmailType,
 } from "./email-finder.js";
@@ -26,12 +29,16 @@ import {
  *  - a direct / mobile phone published on the site
  *  - founding year and years in business ("Est. 1998", "serving since 1998",
  *    "25+ years of experience", schema.org foundingDate)
- *  - the most personal email available (named mailbox first, info@ last)
+ *  - the most personal email available (named mailbox first, role addresses
+ *    next; department inboxes like info@ are never stored — they are returned
+ *    separately as `genericEmail` for archival)
  */
 export interface BusinessContactEnrichment {
   email: string | null;
   emailSource: "website_scraped" | "pattern_guess" | null;
   emailType: EmailType | null;
+  /** Department inbox (info@/support@…) found on the site — archive, don't send. */
+  genericEmail: string | null;
   contactName: string | null;
   contactRole: string | null;
   contactPhone: string | null;
@@ -469,10 +476,20 @@ function pickBestEmail(
   const pool = [...ownDomain, ...freeMail];
   if (pool.length === 0) return null;
 
-  let best: { email: string; score: number } | null = null;
+  const personArg = people[0]
+    ? { first: people[0].firstName, last: people[0].lastName }
+    : null;
+
+  // personal > role > generic > department, then by score within the tier:
+  // sales.team@ (looks like first.last, scores 100) must never outrank a
+  // real named mailbox or displace john@ when it is the only human address.
+  let best: { email: string; score: number; rank: number } | null = null;
   for (const email of pool) {
+    const rank = emailTypeRank(email, personArg);
     const score = scoreEmail(email) + emailNameBonus(email, people);
-    if (!best || score > best.score) best = { email, score };
+    if (!best || rank > best.rank || (rank === best.rank && score > best.score)) {
+      best = { email, score, rank };
+    }
   }
   return best;
 }
@@ -539,23 +556,51 @@ export async function enrichBusinessContact(
 
     if (fallback) {
       const fallbackScore = scoreEmail(fallback.email) + emailNameBonus(fallback.email, people);
-      if (!bestEmail || fallbackScore > bestEmail.score) {
+      const personArg = people[0]
+        ? { first: people[0].firstName, last: people[0].lastName }
+        : null;
+      const fallbackRank = emailTypeRank(fallback.email, personArg);
+      const bestRank = bestEmail ? emailTypeRank(bestEmail.email, personArg) : -1;
+      if (
+        !bestEmail ||
+        fallbackRank > bestRank ||
+        (fallbackRank === bestRank && fallbackScore > bestEmail.score)
+      ) {
         bestEmail = { email: fallback.email, score: fallbackScore };
         emailSource = fallback.source;
       }
     }
   }
 
-  const email = bestEmail?.email ?? null;
-  const emailType = email ? classifyEmailForPeople(email, people) : null;
+  let email = bestEmail?.email ?? null;
+  let emailType = email ? classifyEmailForPeople(email, people) : null;
 
-  if (!bestPerson && !contactPhone && !age.started && !email) return null;
+  // Department inboxes (info@/support@…) are never stored as a lead's email:
+  // park the address in genericEmail so nothing is lost, and leave `email`
+  // empty so the row keeps being re-hunted for a real personal address.
+  let genericEmail: string | null = null;
+  if (email && emailType === "department") {
+    genericEmail = email;
+    email = null;
+    emailType = null;
+    emailSource = null;
+  }
+
+  // A named mailbox often IS the owner: derive "John Smith" from
+  // john.smith@… when the page itself printed no person.
+  let contactName: string | null = bestPerson?.name ?? null;
+  if (!contactName && email && emailType === "personal") {
+    contactName = nameFromEmail(email);
+  }
+
+  if (!contactName && !contactPhone && !age.started && !email && !genericEmail) return null;
 
   return {
     email,
     emailSource,
     emailType,
-    contactName: bestPerson?.name ?? null,
+    genericEmail,
+    contactName,
     contactRole: bestPerson?.role ?? null,
     contactPhone,
     businessStarted: age.started,

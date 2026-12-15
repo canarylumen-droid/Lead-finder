@@ -376,8 +376,9 @@ router.post("/api/sessions/:id/verify-emails", async (req: Request, res: Respons
 });
 
 // ── Email sweep: hunt emails for every lead still missing one ────────────────
-// Runs the improved finder (footer + obfuscation + own-domain preference) and,
-// when the site publishes nothing, a probed department-address guess (info@…).
+// Runs the improved finder (footer + obfuscation + own-domain preference) and
+// SMTP-probes named humans / role mailboxes. Department inboxes (info@…) are
+// never returned — those rows stay "missing" until a real person turns up.
 router.post("/api/leads/email-sweep", async (req: Request, res: Response) => {
   const userId = requireUser(req, res);
   if (!userId) return;
@@ -494,6 +495,68 @@ router.post("/api/leads/email-upgrade", async (req: Request, res: Response) => {
   res.json({ processed: rows.length, upgraded });
 });
 
+// ── Purge department inboxes (info@ / support@ / …) ──────────────────────────
+// Moves every lead's department-typed address into `generic_email` and clears
+// the main email, so those rows become re-huntable for a real personal address
+// without losing what the site published. Idempotent and cursor-driven: call
+// with an `afterId` cursor and loop until processed === 0.
+router.post("/api/leads/purge-generic-emails", async (req: Request, res: Response) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+
+  const batchSize = Math.min(5000, Math.max(50, parseInt(String(req.body?.batchSize ?? 1000), 10) || 1000));
+  const hasCursor = req.body?.afterId !== undefined && req.body?.afterId !== null;
+  const afterIdRaw = parseInt(String(req.body?.afterId ?? "0"), 10);
+  const afterId = Number.isFinite(afterIdRaw) && afterIdRaw > 0 ? afterIdRaw : 0;
+
+  const conds = [
+    eq(leads.userId, userId),
+    isNotNull(leads.email),
+    ne(leads.email, ""),
+  ];
+  if (hasCursor) conds.push(gt(leads.id, afterId));
+
+  const rows = await db
+    .select({ id: leads.id, email: leads.email, emailType: leads.emailType })
+    .from(leads)
+    .where(and(...conds))
+    .orderBy(asc(leads.id))
+    .limit(batchSize);
+
+  const limit = pLimit(20);
+  let scanned = 0;
+  let purged = 0;
+
+  await Promise.all(
+    rows.map((row) =>
+      limit(async () => {
+        scanned++;
+        // Rows enriched before email_type existed are classified on the fly.
+        const type = row.emailType ?? (row.email ? classifyEmailType(row.email) : null);
+        if (type !== "department" || !row.email) return;
+        purged++;
+        await db
+          .update(leads)
+          .set({
+            genericEmail: row.email,
+            email: null,
+            emailType: null,
+            emailVerified: 0,
+            emailStatus: null,
+          })
+          .where(eq(leads.id, row.id))
+          .catch(() => {});
+      }),
+    ),
+  );
+
+  res.json({
+    processed: scanned,
+    purged,
+    lastId: rows.length > 0 ? rows[rows.length - 1].id : afterId,
+  });
+});
+
 // ── People-first contact enrichment ──────────────────────────────────────────
 // Scans each lead's website once for the owner/founder's real name + role, a
 // direct phone, founding year / years in business, and the most personal email
@@ -596,12 +659,27 @@ router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => 
             lead.emailType ??
             (lead.email ? classifyEmailType(lead.email) : null);
 
+          // Department inboxes are never stored: archive info@/support@… into
+          // generic_email and clear the row so it keeps being re-hunted for a
+          // real personal address (the crawl above may replace it right away).
+          if (lead.email && currentType === "department") {
+            updates.email = null;
+            updates.emailType = null;
+            updates.emailVerified = 0;
+            updates.emailStatus = null;
+            updates.genericEmail = lead.email;
+          }
+          if (enrichment.genericEmail) updates.genericEmail = enrichment.genericEmail;
+
+          // Replace an existing address only for a real step up: a personal
+          // mailbox beats anything, a role mailbox (owner@) beats a department
+          // inbox — never the other way around.
           const shouldSetEmail =
             !lead.email ||
             (enrichment.email !== null &&
               enrichment.email !== lead.email &&
-              enrichment.emailType === "personal" &&
-              currentType !== "personal" &&
+              (enrichment.emailType === "personal" ||
+                (enrichment.emailType === "role" && currentType !== "personal")) &&
               scoreEmail(enrichment.email) > scoreEmail(lead.email));
 
           if (shouldSetEmail && enrichment.email) {
@@ -612,7 +690,7 @@ router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => 
             updates.emailSource = enrichment.emailSource;
             updates.emailType = enrichment.emailType;
             emails++;
-          } else if (lead.email && !lead.emailType) {
+          } else if (lead.email && !lead.emailType && updates.email === undefined) {
             updates.emailType = currentType;
           }
         }
@@ -694,6 +772,7 @@ router.get("/api/stats", async (req: Request, res: Response) => {
     .select({
       totalLeads:     sql<number>`cast(count(*) as int)`,
       totalEmails:    sql<number>`cast(count(${leads.email}) as int)`,
+      genericInboxes: sql<number>`cast(count(${leads.genericEmail}) as int)`,
       totalPhones:    sql<number>`cast(count(${leads.phone}) as int)`,
       verifiedEmails: sql<number>`cast(coalesce(sum(case when ${leads.emailVerified} = 1 then 1 else 0 end), 0) as int)`,
       totalReviews:   sql<number>`cast(coalesce(sum(${leads.reviewsCount}), 0) as int)`,
@@ -712,7 +791,7 @@ router.get("/api/stats", async (req: Request, res: Response) => {
     .where(eq(leads.userId, userId));
 
   res.json(row ?? {
-    totalLeads: 0, totalEmails: 0, totalPhones: 0, verifiedEmails: 0,
+    totalLeads: 0, totalEmails: 0, genericInboxes: 0, totalPhones: 0, verifiedEmails: 0,
     totalReviews: 0, avgReviews: 0, withWebsite: 0, withMapsUrl: 0,
     peopleNamed: 0, directPhones: 0, withFounded: 0,
     enriched: 0, missingName: 0, missingPhone: 0, missingAge: 0,
@@ -842,7 +921,7 @@ function buildCSV(rows: LeadRow[]): string {
     "Role / Title", "Firm / Company", "Investor Type",
     "Accepts Global Founders", "Stages", "Sectors", "Check Size", "Fund Size",
     "City", "Country", "Address", "Phone",
-    "Email", "Email Source", "Email Status", "Email Verified",
+    "Email", "Archived Dept Email", "Email Source", "Email Status", "Email Verified",
     "Has Pitch Form", "Pitch Form URL",
     "Website", "LinkedIn URL", "Twitter URL", "Crunchbase URL", "AngelList URL",
     "Profile / Maps URL", "Bio / Notes", "Rating", "Reviews",
@@ -877,6 +956,7 @@ function buildCSV(rows: LeadRow[]): string {
     csv(l.address ?? ""),
     csv(formatPhone(l.phone, l.country)),
     csv(l.email ?? ""),
+    csv(l.genericEmail ?? ""),
     csv(l.emailSource ?? ""),
     csv(l.emailStatus ?? ""),
     l.emailVerified === 1 ? "Yes" : l.email ? "Unverified" : "",

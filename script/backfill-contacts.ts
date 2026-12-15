@@ -10,10 +10,13 @@
  *            the site publishes.
  *   Pass B — rows where the first crawl returned nothing at all (dead DNS,
  *            bot wall, timeout): one forced retry to catch transient failures.
+ *   Pass C — every lead still without an email (including ones whose
+ *            department inbox info@… was purged): hunt again for a real
+ *            personal/role address. Each row once per run via the cursor.
  *
  * Usage:
- *   npx tsx script/backfill-contacts.ts            # both passes
- *   npx tsx script/backfill-contacts.ts --pass a   # one pass only
+ *   npx tsx script/backfill-contacts.ts            # all passes
+ *   npx tsx script/backfill-contacts.ts --pass a   # one pass only (a|b|c)
  *   npx tsx script/backfill-contacts.ts --batches 3
  */
 
@@ -121,12 +124,16 @@ async function main(): Promise<void> {
   console.log(`[backfill] target ${BASE_URL} user=${USER_ID}`);
   console.log(`[backfill] before: ${fmtStats(await fetchStats())}`);
 
-  if (onlyPass !== "b") {
+  if (onlyPass !== "b" && onlyPass !== "c") {
     await runPass({ label: "A (not yet enriched)", body: {} });
   }
-  if (onlyPass !== "a") {
+  if (onlyPass !== "a" && onlyPass !== "c") {
     // Rows the first crawl came back empty on — one forced retry each.
     await runPass({ label: "B (empty retry)", body: { missing: "empty", force: true } });
+  }
+  if (onlyPass !== "a" && onlyPass !== "b") {
+    // Emailless rows (incl. purged info@…) — re-hunt for a personal address.
+    await runPass({ label: "C (email re-hunt)", body: { missing: "email", force: true } });
   }
 
   console.log(`[backfill] after:  ${fmtStats(await fetchStats())}`);
