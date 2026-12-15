@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import { promises as dns } from "dns";
 import net from "net";
+import { extractPersonCandidatesFromHtml } from "./person-extractor.js";
 
 // ─── Department emails that always reply — never filter these ─────────────────
 // Even if the domain is generic (gmail/outlook), these local parts are legit contacts.
@@ -46,6 +47,20 @@ const PLACEHOLDER_EMAILS = new Set([
   "you@example.com", "your@email.com", "email@domain.com", "info@yourdomain.com",
   "contact@yourdomain.com", "johndoe@example.com", "jane@doe.com",
 ]);
+
+// Small businesses often publish a free-mail address as their real contact.
+// Accept these on the business's own site, but never accept a random third-party
+// domain (directories, trade portals, template vendors) as the lead's email.
+const FREE_MAIL_DOMAINS = new Set([
+  "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "hotmail.co.uk",
+  "live.com", "live.co.uk", "msn.com", "yahoo.com", "yahoo.co.uk", "ymail.com",
+  "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com",
+  "gmx.com", "gmx.net", "gmx.de", "mail.com", "zoho.com", "yandex.com",
+]);
+
+export function isFreeMailDomain(domain: string | null | undefined): boolean {
+  return FREE_MAIL_DOMAINS.has((domain ?? "").toLowerCase());
+}
 
 const EMAIL_REGEX = /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g;
 
@@ -118,6 +133,63 @@ export function scoreEmail(email: string): number {
   return 10;
 }
 
+export type EmailType = "personal" | "role" | "department" | "generic";
+
+/**
+ * Classify how personal an address is. When a person's name is known, matching
+ * mailboxes are always "personal" even if the local part is only a first name.
+ */
+export function classifyEmailType(
+  email: string,
+  person?: { first?: string | null; last?: string | null } | null,
+): EmailType {
+  const local = (email.split("@")[0] ?? "").toLowerCase();
+  const compact = local.replace(/[^a-z0-9]/g, "");
+  const first = cleanToken(person?.first);
+  const last = cleanToken(person?.last);
+
+  if (first) {
+    if (last) {
+      const patterns = [
+        `${first}${last}`,
+        `${first}${last[0]}`,
+        `${first[0]}${last}`,
+        `${last[0]}${first}`,
+        first,
+      ];
+      if (patterns.includes(compact)) return "personal";
+    } else if (compact === first) {
+      return "personal";
+    }
+  }
+
+  if (ROLE_LOCAL.has(local) || ROLE_LOCAL.has(compact)) return "role";
+  if (DEPT_LOCAL.has(local) || DEPT_LOCAL.has(compact)) return "department";
+  if (/^[a-z]+[._-][a-z]+$/.test(local)) return "personal";
+  return "generic";
+}
+
+/** Boost mailboxes that match a name printed next to an owner/founder role. */
+function ownerEmailBonus(
+  email: string,
+  owners: Array<{ first: string; last: string }>,
+): number {
+  const local = (email.split("@")[0] ?? "").toLowerCase();
+  const compact = local.replace(/[^a-z0-9]/g, "");
+
+  for (const { first, last } of owners) {
+    if (!first) continue;
+    const patterns = last
+      ? [`${first}${last}`, `${first}${last[0]}`, `${first[0]}${last}`, `${last[0]}${first}`, first]
+      : [first];
+    if (patterns.includes(compact)) return 300;
+    if (last && compact.includes(first) && compact.includes(last)) return 200;
+    if (last && last.length >= 3 && compact.includes(last)) return 80;
+    if (compact.includes(first)) return 40;
+  }
+  return 0;
+}
+
 function extractEmailsFromHtml(html: string): string[] {
   const $ = cheerio.load(html);
 
@@ -174,14 +246,16 @@ async function fetchPage(url: string, timeoutMs = 4000): Promise<string | null> 
     const ct = res.headers.get("content-type") || "";
     if (!ct.includes("text")) return null;
     const buf = await res.arrayBuffer();
-    return new TextDecoder().decode(buf.slice(0, 256_000)); // 256KB cap — fast
+    return new TextDecoder().decode(buf.slice(0, 1_000_000)); // 1MB cap — footer contacts can sit past 256KB
   } catch {
     return null;
   }
 }
 
-// All common contact/about paths — covers 99% of small business sites
-const CONTACT_PATHS = [
+// All common contact/about/privacy paths — covers 99% of small business sites.
+// Exported so the contact enricher can fetch the SAME set in one pass instead
+// of crawling twice (its own short list, then this one as a fallback).
+export const CONTACT_PATHS = [
   "/contact",
   "/contact-us",
   "/about",
@@ -194,7 +268,43 @@ const CONTACT_PATHS = [
   "/team",
   "/staff",
   "/help",
+  "/imprint",
+  "/impressum",
+  "/privacy-policy",
 ];
+
+/**
+ * Find same-origin contact/about/team links on a page. Small-business sites
+ * often use non-standard paths (e.g. Shopify's /pages/contact-us), so fixed
+ * path lists alone miss their owner bios and mailboxes.
+ */
+export function discoverContactLinks(html: string, origin: string, limit = 6): string[] {
+  const $ = cheerio.load(html);
+  const originUrl = new URL(origin);
+  const found = new Set<string>();
+
+  $("a[href]").each((_, el) => {
+    const href = ($(el).attr("href") || "").trim();
+    if (!href || href.startsWith("#") || href.startsWith("mailto:") || href.startsWith("tel:")) return;
+    const label = `${$(el).text()} ${$(el).attr("aria-label") ?? ""} ${$(el).attr("title") ?? ""}`;
+    if (!/(contact|about|team|staff|people|leadership|our[- ]story|company|imprint|impressum)/i.test(`${href} ${label}`)) {
+      return;
+    }
+    try {
+      const url = new URL(href, origin);
+      if (url.origin !== originUrl.origin) return;
+      if (url.pathname === "/" || url.pathname === "") return;
+      if (/\.(png|jpe?g|gif|svg|webp|pdf|zip|css|js)$/i.test(url.pathname)) return;
+      if (/^\/contact(-us)?\/?$/i.test(url.pathname)) return; // already in CONTACT_PATHS
+      url.hash = "";
+      found.add(url.toString());
+    } catch {
+      // Ignore malformed links.
+    }
+  });
+
+  return Array.from(found).slice(0, limit);
+}
 
 export async function findEmailForBusiness(websiteUrl: string): Promise<string | null> {
   const detailed = await findEmailForBusinessDetailed(websiteUrl);
@@ -206,7 +316,12 @@ export async function findEmailForBusiness(websiteUrl: string): Promise<string |
  *  department address (info@/contact@/…) via SMTP probe or MX record. */
 export async function findEmailForBusinessDetailed(
   websiteUrl: string,
-  opts: { aggressive?: boolean } = {},
+  opts: {
+    aggressive?: boolean;
+    businessName?: string | null;
+    /** Reuse pages already fetched by the contact enricher (saves a full round-trip). */
+    prefetchedPages?: Array<string | null>;
+  } = {},
 ): Promise<{ email: string; source: "website_scraped" | "pattern_guess" } | null> {
   if (!websiteUrl) return null;
 
@@ -224,28 +339,57 @@ export async function findEmailForBusinessDetailed(
   // business sites bury their address in the footer/contact page, and the old
   // sequential second pass routinely blew the caller's 18s timeout.
   const urls = [origin, ...CONTACT_PATHS.map((p) => `${origin}${p}`)];
-  const results = await Promise.allSettled(urls.map((u) => fetchPage(u, 7000)));
+  const pages: Array<string | null> = opts.prefetchedPages
+    ? opts.prefetchedPages
+    : (await Promise.allSettled(urls.map((u) => fetchPage(u, 7000)))).map((result) =>
+        result.status === "fulfilled" ? result.value : null,
+      );
 
   // extractAllEmailsFromHtml keeps footer/header text (where most small
-  // businesses print their address) and decodes "info [at] domain [dot] com".
-  const allCandidates: string[] = [];
-  for (const result of results) {
-    if (result.status === "fulfilled" && result.value) {
-      allCandidates.push(...extractAllEmailsFromHtml(result.value));
+  // businesses print their address), decodes "info [at] domain [dot] com",
+  // and unpacks Cloudflare-obfuscated mailboxes.
+  const collectEmails = (htmlPages: Array<string | null>): string[] => {
+    const out: string[] = [];
+    for (const html of htmlPages) {
+      if (html) out.push(...extractAllEmailsFromHtml(html));
+    }
+    return out;
+  };
+
+  const onOwnDomain = (e: string) => isRelatedDomain(e.split("@")[1] ?? "", siteDomain);
+  const onFreeMail = (e: string) => isFreeMailDomain(e.split("@")[1] ?? "");
+  const isUsable = (e: string) => onOwnDomain(e) || onFreeMail(e);
+
+  let allCandidates = collectEmails(pages);
+
+  // Fixed paths missed? Follow the site's own contact/about/team links once.
+  if (!opts.prefetchedPages && pages[0] && !allCandidates.some(isUsable)) {
+    const extraLinks = discoverContactLinks(pages[0], origin, 6);
+    if (extraLinks.length > 0) {
+      const extra = await Promise.allSettled(extraLinks.map((u) => fetchPage(u, 5_000)));
+      pages.push(...extra.map((result) => (result.status === "fulfilled" ? result.value : null)));
+      allCandidates = collectEmails(pages);
     }
   }
 
   const unique = Array.from(new Set(allCandidates));
-  const onOwnDomain = (e: string) => {
-    const d = e.split("@")[1] ?? "";
-    return Boolean(siteDomain) && (d === siteDomain || d.endsWith(`.${siteDomain}`));
-  };
-  // Prefer the business's own domain; fall back to best-scored overall.
-  const pool = unique.filter(onOwnDomain).length > 0 ? unique.filter(onOwnDomain) : unique;
-  const scraped = pool.length > 0 ? pool.sort((a, b) => scoreEmail(b) - scoreEmail(a))[0] : null;
+  // Keep only the business's own domain + free-mail inboxes it publishes.
+  // A trade directory or template vendor address is not this business's email.
+  const pool = unique.filter(isUsable);
+  const ownerNames = extractOwnerNames(pages, opts.businessName ?? null);
+
+  // Rank published addresses with a large boost for mailboxes that match a
+  // named owner/founder — a real person always beats info@ when both exist.
+  const scrapedRanked = pool
+    .map((email) => ({ email, score: scoreEmail(email) + ownerEmailBonus(email, ownerNames) }))
+    .sort((a, b) => b.score - a.score);
+  const scraped = scrapedRanked[0]?.email ?? null;
+  const scrapedScore = scrapedRanked[0]?.score ?? 0;
 
   // A named/personal address printed on the site is the best possible outcome.
-  if (scraped && scoreEmail(scraped) >= 90) return { email: scraped, source: "website_scraped" };
+  // Role mailboxes (owner@/director@) do NOT stop here — we still try to learn
+  // the actual human's name and enumerate their mailbox below.
+  if (scraped && scrapedScore >= 100) return { email: scraped, source: "website_scraped" };
 
   // Site shows only a generic address (or nothing) → enumerate the domain's
   // mailboxes over SMTP the way the pros do: build a priority list (printed
@@ -254,14 +398,11 @@ export async function findEmailForBusinessDetailed(
   // score-ordered, the first hit IS the best mailbox on the domain. On a
   // catch-all server everything is accepted, so the top candidate wins instantly.
   if (siteDomain && isFirmWebsite(origin) && !SKIP_DOMAINS.some((d) => siteDomain === d || siteDomain.endsWith(`.${d}`))) {
-    const pages: Array<string | null> = [];
-    for (const r of results) pages.push(r.status === "fulfilled" ? r.value : null);
-
     const mxHost = await resolveBestMx(siteDomain).catch(() => null);
     if (mxHost) {
       // Priority list — order IS the selection rule (score descending).
       const candidates: string[] = [];
-      for (const { first, last } of extractOwnerNames(pages).slice(0, 3)) {
+      for (const { first, last } of ownerNames.slice(0, 3)) {
         candidates.push(`${first}.${last}@${siteDomain}`); // named human (100)
         if (last) {
           candidates.push(`${first}${last}@${siteDomain}`);
@@ -276,13 +417,13 @@ export async function findEmailForBusinessDetailed(
       for (const d of ["info", "contact", "office", "sales", "hello", "enquiries", "admin", "service", "booking"]) // dept (50)
         candidates.push(`${d}@${siteDomain}`);
 
-      const maxProbes = opts.aggressive ? 20 : 8;
+      const maxProbes = opts.aggressive ? 14 : 8;
       let smtpAlive = true;
       let probeCount = 0;
       for (const email of Array.from(new Set(candidates))) {
         if (!smtpAlive || probeCount >= maxProbes) break;
         probeCount++;
-        const probe = await smtpProbeHost(mxHost, email, `lf_probe_${Date.now()}@${siteDomain}`, 1_500);
+        const probe = await smtpProbeHost(mxHost, email, `lf_probe_${Date.now()}@${siteDomain}`, 1_200);
         if (probe === "smtp_verified" || probe === "catch_all") return { email, source: "pattern_guess" };
         if (probe === "invalid") continue; // mailbox rejected — next candidate
         smtpAlive = false;                 // port 25 dead — probing is pointless now
@@ -307,70 +448,32 @@ export async function findEmailForBusinessDetailed(
 }
 
 // ─── Owner/person name extraction ─────────────────────────────────────────────
-// Only names printed within ~140 chars of a role word (Owner, Manager, CEO…)
-// count — that's where real people live on small-business sites.
-const ROLE_WORD_RE = /\b(owner|founder|co-?owner|founded|established|started|opened|launched|created|operated|managed|president|proprietor|managing director|general manager|manager|director|ceo|cto|head technician|master plumber|master electrician|licensed plumber|inspector|partner|meet the)\b/i;
-
-const NAME_STOP = new Set([
-  // niche vocabulary
-  "water", "damage", "damages", "restoration", "restorations", "fire", "smoke",
-  "mold", "mould", "roof", "roofing", "roofer", "plumber", "plumbing", "pipe",
-  "pipes", "heating", "cooling", "hvac", "boiler", "furnace", "repair", "repairs",
-  "replacement", "replacements", "cleaning", "cleaners", "janitorial", "commercial",
-  "residential", "emergency", "flood", "floods", "leak", "leaks", "waterproofing",
-  "service", "services", "company", "companies", "group", "solutions", "specialists",
-  "experts", "systems", "contractors", "contracting", "construction", "remediation",
-  "mitigation", "cleanup", "clean", "pros", "professionals", "associates", "enterprises",
-  // roles & generic words
-  "manager", "director", "founder", "owner", "president", "general", "head",
-  "senior", "junior", "chief", "the", "and", "for", "with", "from", "your", "our",
-  "free", "new", "best", "top", "more", "home", "homes", "family", "licensed",
-  "certified", "insured", "bonded", "years", "year", "day", "days", "night",
-  "available", "call", "email", "phone", "address", "hours", "contact", "about",
-  "meet", "team", "staff", "people", "welcome", "quality", "guarantee", "guaranteed",
-  // places & geo
-  "york", "texas", "ohio", "chicago", "london", "manchester", "birmingham",
-  "leeds", "glasgow", "england", "america", "united", "states", "kingdom",
-  "county", "city", "street", "road", "avenue", "drive", "lane", "court",
-  "heights", "park", "springs", "hills", "beach", "park", "north", "south",
-  "east", "west", "new", "saint", "mount", "fort", "point",
-  // months / days / titles
-  "january", "february", "march", "april", "june", "july", "august", "september",
-  "october", "november", "december", "monday", "tuesday", "wednesday", "thursday",
-  "friday", "saturday", "sunday", "mr", "mrs", "ms", "dr", "jr", "sr", "ii", "iii",
-  // website chrome
-  "privacy", "policy", "terms", "sitemap", "copyright", "rights", "reserved",
-  "facebook", "instagram", "twitter", "linkedin", "youtube", "google", "yahoo",
-]);
-
-/** Names printed next to a role word on the fetched pages (max 3, in order). */
-function extractOwnerNames(pages: Array<string | null>): Array<{ first: string; last: string }> {
-  const found = new Map<string, { first: string; last: string }>();
+// Names must be printed near a role word (Owner, Founder, Manager…) and pass
+// the person-name filter in person-extractor.ts. Candidate scores rank them:
+// founders/owners first, then directors/managers, then generic team entries.
+function extractOwnerNames(
+  pages: Array<string | null>,
+  businessName?: string | null,
+): Array<{ first: string; last: string }> {
+  const found = new Map<string, { first: string; last: string; score: number }>();
   for (const html of pages) {
     if (!html) continue;
-    let text: string;
-    try {
-      const $ = cheerio.load(html);
-      $("script, style, noscript").remove();
-      text = $.text().replace(/\s+/g, " ");
-    } catch {
-      continue;
-    }
-    const re = /\b([A-Z][a-z]{1,14})\s+([A-Z][a-z]{1,18})\b/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text))) {
-      const first = m[1];
-      const last = m[2];
-      if (first.length < 3 || last.length < 3) continue;
-      if (NAME_STOP.has(first.toLowerCase()) || NAME_STOP.has(last.toLowerCase())) continue;
-      const around = text.slice(Math.max(0, m.index - 140), m.index + 140);
-      if (!ROLE_WORD_RE.test(around)) continue; // only real people next to a role
-      const key = `${first.toLowerCase()}.${last.toLowerCase()}`;
-      if (!found.has(key)) found.set(key, { first: first.toLowerCase(), last: last.toLowerCase() });
-      if (found.size >= 3) return Array.from(found.values());
+    for (const candidate of extractPersonCandidatesFromHtml(html, { businessName, limit: 10 })) {
+      if (candidate.score < 40) continue; // manager or above — skip team noise
+      const first = cleanToken(candidate.firstName);
+      const last = cleanToken(candidate.lastName);
+      if (!first || !last) continue;
+      const key = `${first}.${last}`;
+      const existing = found.get(key);
+      if (!existing || candidate.score > existing.score) {
+        found.set(key, { first, last, score: candidate.score });
+      }
     }
   }
-  return Array.from(found.values());
+  return Array.from(found.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map(({ first, last }) => ({ first, last }));
 }
 
 /** Soft DNS validation — checks domain has active mail servers */
@@ -560,6 +663,34 @@ export function extractDomain(url: string | null | undefined): string | null {
   }
 }
 
+/**
+ * True when an email's domain plausibly belongs to the SAME brand as the
+ * business's own site. Small businesses routinely run the website on one
+ * domain and mail on another ("quickdrainclear.com" vs
+ * "info@quickdrainclear.co.uk", "…heatingsolutionsltd.co.uk" vs
+ * "…heatingsolutions.co.uk"), and our own-domain filter was throwing those
+ * real addresses away. Trade-directory domains ("plumbing.co.uk",
+ * "yell.com") still fail the shared-brand check.
+ */
+export function isRelatedDomain(
+  emailDomain: string | null | undefined,
+  siteDomain: string | null | undefined,
+): boolean {
+  const a = (emailDomain ?? "").toLowerCase().replace(/^www\./, "");
+  const b = (siteDomain ?? "").toLowerCase().replace(/^www\./, "");
+  if (!a || !b) return false;
+  if (a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)) return true;
+
+  const labelA = a.split(".")[0] ?? "";
+  const labelB = b.split(".")[0] ?? "";
+  if (labelA === labelB) return true;
+
+  // Containment only counts for long brand tokens, so a short generic word
+  // like "plumbing" can never ride in on "…plumbing.co.uk".
+  const [short, long] = labelA.length <= labelB.length ? [labelA, labelB] : [labelB, labelA];
+  return short.length >= 10 && long.includes(short);
+}
+
 function cleanToken(s: string | null | undefined): string {
   return (s ?? "")
     .normalize("NFD")
@@ -571,6 +702,24 @@ function cleanToken(s: string | null | undefined): string {
 function extractAllEmailsFromHtml(html: string): string[] {
   const $ = cheerio.load(html);
   const found = new Set<string>();
+
+  // 0. Cloudflare-obfuscated addresses: <a data-cfemail="hex"> or <span data-cfemail>.
+  // Many small-business sites hide the owner's real mailbox this way.
+  $("[data-cfemail]").each((_, el) => {
+    const encoded = $(el).attr("data-cfemail");
+    if (!encoded || !/^[0-9a-f]+$/i.test(encoded)) return;
+    try {
+      const bytes = Buffer.from(encoded, "hex");
+      if (bytes.length < 2) return;
+      const key = bytes[0];
+      const email = Array.from(bytes.subarray(1))
+        .map((byte) => String.fromCharCode(byte ^ key))
+        .join("");
+      if (isValidEmail(email)) found.add(email.toLowerCase());
+    } catch {
+      // Ignore malformed payloads.
+    }
+  });
 
   // 1. mailto: links
   $('a[href^="mailto:"], a[href^="MAILTO:"]').each((_, el) => {

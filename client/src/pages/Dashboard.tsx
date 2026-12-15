@@ -35,6 +35,12 @@ interface Lead {
   emailVerified: number;
   emailSource?: string | null;
   emailStatus?: string | null;
+  emailType?: string | null;
+  contactName?: string | null;
+  contactRole?: string | null;
+  contactPhone?: string | null;
+  businessStarted?: string | null;
+  yearsInBusiness?: number | null;
   pitchFormUrl?: string | null;
   hasPitchForm?: number;
   mapsUrl: string | null;
@@ -77,6 +83,9 @@ interface Stats {
   totalReviews: number;
   avgReviews: number;
   withWebsite: number;
+  peopleNamed?: number;
+  directPhones?: number;
+  withFounded?: number;
 }
 
 interface Props { user: User; onLogout: () => void; onNewScrape: () => void; }
@@ -231,9 +240,14 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const [serverIp, setServerIp]           = useState<string | null>(null);
   const [pitchFormOnly, setPitchFormOnly] = useState(false);
   const [hasEmailOnly, setHasEmailOnly]   = useState(false);
+  const [contactOnly, setContactOnly]     = useState(false);
   const [investorTypeFilter, setInvestorTypeFilter] = useState("");
   const [geoFocusFilter, setGeoFocusFilter] = useState("");
   const [verifyingEmails, setVerifyingEmails] = useState(false);
+  const [enrichingContacts, setEnrichingContacts] = useState(false);
+  const [enrichSummary, setEnrichSummary] = useState<{
+    processed: number; people: number; directPhones: number; founded: number; emails: number;
+  } | null>(null);
   const [verifySummary, setVerifySummary] = useState<{
     checked: number; valid: number; smtpVerified: number; catchAll: number; invalid: number;
   } | null>(null);
@@ -285,6 +299,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     emailOnly = hasEmailOnly,
     invType = investorTypeFilter,
     geo = geoFocusFilter,
+    withContact = contactOnly,
   ) => {
     setLeadsLoading(true);
     const qs = new URLSearchParams({
@@ -292,6 +307,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
       limit: String(LEADS_PER_PAGE),
       ...(pitchOnly ? { pitchFormOnly: "true" } : {}),
       ...(emailOnly ? { hasEmail: "true" } : {}),
+      ...(withContact ? { contactOnly: "true" } : {}),
       ...(invType ? { investorType: invType } : {}),
       ...(geo ? { geoFocus: geo } : {}),
     });
@@ -302,7 +318,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     setLeads(d.leads ?? []);
     setLeadsTotal(d.total ?? 0);
     setLeadsLoading(false);
-  }, [user.id, pitchFormOnly, hasEmailOnly, investorTypeFilter, geoFocusFilter]);
+  }, [user.id, pitchFormOnly, hasEmailOnly, contactOnly, investorTypeFilter, geoFocusFilter]);
 
   useEffect(() => { fetchSessions(); fetchStats(); }, [fetchSessions, fetchStats]);
 
@@ -346,34 +362,41 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   }, [selectedId, leadsPage, fetchLeads, fetchStats]);
 
   const selectSession = (id: number) => {
-    setSelectedId(id); setLeadsPage(1); setSearchQ(""); setVerifySummary(null);
-    fetchLeads(id, 1, pitchFormOnly, hasEmailOnly, investorTypeFilter, geoFocusFilter);
+    setSelectedId(id); setLeadsPage(1); setSearchQ(""); setVerifySummary(null); setEnrichSummary(null);
+    fetchLeads(id, 1, pitchFormOnly, hasEmailOnly, investorTypeFilter, geoFocusFilter, contactOnly);
   };
 
   const togglePitchFormFilter = () => {
     const next = !pitchFormOnly;
     setPitchFormOnly(next);
     setLeadsPage(1);
-    if (selectedId !== null) fetchLeads(selectedId, 1, next, hasEmailOnly, investorTypeFilter, geoFocusFilter);
+    if (selectedId !== null) fetchLeads(selectedId, 1, next, hasEmailOnly, investorTypeFilter, geoFocusFilter, contactOnly);
   };
 
   const toggleHasEmailFilter = () => {
     const next = !hasEmailOnly;
     setHasEmailOnly(next);
     setLeadsPage(1);
-    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, next, investorTypeFilter, geoFocusFilter);
+    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, next, investorTypeFilter, geoFocusFilter, contactOnly);
+  };
+
+  const toggleContactFilter = () => {
+    const next = !contactOnly;
+    setContactOnly(next);
+    setLeadsPage(1);
+    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, hasEmailOnly, investorTypeFilter, geoFocusFilter, next);
   };
 
   const changeInvestorTypeFilter = (val: string) => {
     setInvestorTypeFilter(val);
     setLeadsPage(1);
-    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, hasEmailOnly, val, geoFocusFilter);
+    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, hasEmailOnly, val, geoFocusFilter, contactOnly);
   };
 
   const changeGeoFocusFilter = (val: string) => {
     setGeoFocusFilter(val);
     setLeadsPage(1);
-    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, hasEmailOnly, investorTypeFilter, val);
+    if (selectedId !== null) fetchLeads(selectedId, 1, pitchFormOnly, hasEmailOnly, investorTypeFilter, val, contactOnly);
   };
 
   const verifySessionEmails = async (sid: number) => {
@@ -391,6 +414,31 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
       }
     } finally {
       setVerifyingEmails(false);
+    }
+  };
+
+  // Backfill real owner/founder names, direct phones, founding years and
+  // personal emails for leads scraped before people-first enrichment existed.
+  const enrichContacts = async (sid: number) => {
+    setEnrichingContacts(true);
+    setEnrichSummary(null);
+    try {
+      const r = await fetch("/api/leads/contact-enrich", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-user-id": String(user.id) },
+        body: JSON.stringify({ sessionId: sid, batchSize: 200 }),
+      });
+      if (r.ok) {
+        const d = await r.json();
+        setEnrichSummary(d);
+        setLeadsPage(1);
+        await Promise.all([
+          fetchLeads(sid, 1, pitchFormOnly, hasEmailOnly, investorTypeFilter, geoFocusFilter, contactOnly),
+          fetchStats(),
+        ]);
+      }
+    } finally {
+      setEnrichingContacts(false);
     }
   };
 
@@ -462,12 +510,13 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
   const kpis = stats ? [
     { label: "Total Leads",     value: animLeads,          sub: sessions.length + " sessions",                           color: "text-green-400",   bg: "bg-green-500/10"   },
+    { label: "People Named",    value: stats.peopleNamed ?? 0, sub: pct(stats.peopleNamed ?? 0, stats.totalLeads) + " have a person", color: "text-teal-400", bg: "bg-teal-500/10" },
+    { label: "Direct Phones",   value: stats.directPhones ?? 0, sub: pct(stats.directPhones ?? 0, stats.totalLeads) + " personal lines", color: "text-fuchsia-400", bg: "bg-fuchsia-500/10" },
+    { label: "Founding Years",  value: stats.withFounded ?? 0, sub: pct(stats.withFounded ?? 0, stats.totalLeads) + " dated", color: "text-amber-400", bg: "bg-amber-500/10" },
     { label: "Emails Found",    value: animEmails,         sub: pct(stats.totalEmails, stats.totalLeads) + " rate",      color: "text-blue-400",    bg: "bg-blue-500/10"    },
-    { label: "Phones Found",    value: animPhones,         sub: pct(stats.totalPhones, stats.totalLeads) + " rate",      color: "text-purple-400",  bg: "bg-purple-500/10"  },
     { label: "Verified Emails", value: stats.verifiedEmails, sub: pct(stats.verifiedEmails, stats.totalEmails) + " verified", color: "text-emerald-400", bg: "bg-emerald-500/10" },
+    { label: "Phones Found",    value: animPhones,         sub: pct(stats.totalPhones, stats.totalLeads) + " rate",      color: "text-purple-400",  bg: "bg-purple-500/10"  },
     { label: "Active Scrapes",  value: activeSessions.length + pausedList.length, sub: sessions.filter((s) => s.status === "completed").length + " completed", color: activeSessions.length > 0 ? "text-yellow-400" : "text-gray-500", bg: activeSessions.length > 0 ? "bg-yellow-500/10" : "bg-gray-800" },
-    { label: "Avg Reviews",     value: stats.avgReviews,   sub: fmt(stats.totalReviews) + " total",                      color: "text-orange-400",  bg: "bg-orange-500/10"  },
-    { label: "Have Website",    value: stats.withWebsite,  sub: pct(stats.withWebsite, stats.totalLeads) + " have site", color: "text-cyan-400",    bg: "bg-cyan-500/10"    },
   ] : [];
 
   const statusColor = (s: Session["status"]) =>
@@ -552,7 +601,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
         {/* KPI Cards */}
         {!loading && stats && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
             {kpis.map(({ label, value, sub, color, bg }) => (
               <div key={label} className={`${bg} rounded-xl border border-white/5 px-3 py-3`}>
                 <p className="text-xs text-gray-500 truncate mb-1">{label}</p>
@@ -831,6 +880,19 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                     </button>
                     <button
                       type="button"
+                      data-testid={`btn-contact-filter-${selectedSession.id}`}
+                      onClick={toggleContactFilter}
+                      title="Only show leads with a real person's name or a direct phone"
+                      className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
+                        contactOnly
+                          ? "bg-teal-500/20 text-teal-300 border-teal-500/40"
+                          : "bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white border-gray-700"
+                      }`}
+                    >
+                      <span>People Only</span>
+                    </button>
+                    <button
+                      type="button"
                       data-testid={`btn-pitch-filter-${selectedSession.id}`}
                       onClick={togglePitchFormFilter}
                       className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
@@ -849,6 +911,16 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       className="flex items-center gap-1 px-2.5 py-2 bg-emerald-700/80 hover:bg-emerald-600 text-white text-xs rounded-lg border border-emerald-600/70 transition disabled:opacity-50"
                     >
                       <span>{verifyingEmails ? "Checking…" : "Check Emails"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`btn-enrich-contacts-${selectedSession.id}`}
+                      disabled={enrichingContacts}
+                      onClick={() => enrichContacts(selectedSession.id)}
+                      title="Scan each website for the owner's name, direct phone, founding year and personal email"
+                      className="flex items-center gap-1 px-2.5 py-2 bg-teal-700/80 hover:bg-teal-600 text-white text-xs rounded-lg border border-teal-600/70 transition disabled:opacity-50"
+                    >
+                      <span>{enrichingContacts ? "Enriching…" : "Enrich Contacts"}</span>
                     </button>
                     <button data-testid={`btn-csv-email-${selectedSession.id}`}
                       onClick={() => downloadCSV(selectedSession.id, true)}
@@ -883,6 +955,22 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   <strong>{verifySummary.invalid}</strong> invalid.
                 </span>
                 <button type="button" onClick={() => setVerifySummary(null)} className="text-emerald-300 hover:text-white">
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {/* People-first enrichment summary */}
+            {enrichSummary && !isSearchMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-teal-500/10 border border-teal-500/30 rounded-lg px-3 py-2 text-xs text-teal-200">
+                <span>
+                  Scanned <strong>{enrichSummary.processed}</strong> websites:{" "}
+                  <strong>{enrichSummary.people}</strong> people named,{" "}
+                  <strong>{enrichSummary.directPhones}</strong> direct phones,{" "}
+                  <strong>{enrichSummary.founded}</strong> founding years,{" "}
+                  <strong>{enrichSummary.emails}</strong> personal emails.
+                </span>
+                <button type="button" onClick={() => setEnrichSummary(null)} className="text-teal-300 hover:text-white">
                   Dismiss
                 </button>
               </div>
@@ -936,7 +1024,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   <div className="flex items-center justify-center py-16 text-gray-600 text-sm">
                     {isSearchMode
                       ? `No results for "${debouncedQ}"`
-                      : (pitchFormOnly || hasEmailOnly || investorTypeFilter || geoFocusFilter)
+                      : (pitchFormOnly || hasEmailOnly || contactOnly || investorTypeFilter || geoFocusFilter)
                         ? "No leads match the current filters"
                         : "No leads yet — scraping is starting…"}
                   </div>
@@ -1097,8 +1185,9 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                     <thead>
                       <tr className="border-b border-gray-800/80 text-left">
                         {[
-                          ["Business Name",""],["Niche","hidden sm:table-cell"],["Email",""],
-                          ["Phone","hidden md:table-cell"],["City","hidden lg:table-cell"],
+                          ["Business / Person",""],["Niche","hidden sm:table-cell"],["Email",""],
+                          ["Phone / Direct","hidden md:table-cell"],["Age","hidden lg:table-cell"],
+                          ["City","hidden lg:table-cell"],
                           ["Country","hidden xl:table-cell"],["Rating","hidden lg:table-cell"],
                           ["Reviews","hidden lg:table-cell"],["Website","hidden xl:table-cell"],
                           ["Maps","hidden xl:table-cell"],
@@ -1111,8 +1200,15 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       {displayLeads.map((lead) => (
                         <tr key={lead.id} data-testid={`lead-${lead.id}`}
                           className="border-b border-gray-800/40 hover:bg-gray-800/30 transition-colors">
-                          <td className="px-3 py-2 max-w-[160px]">
+                          <td className="px-3 py-2 max-w-[190px]">
                             <span className="font-medium text-white truncate block">{lead.name}</span>
+                            {lead.contactName ? (
+                              <span className="text-teal-300 truncate block mt-0.5" title={`${lead.contactName}${lead.contactRole ? ` — ${lead.contactRole}` : ""}`}>
+                                {lead.contactName}{lead.contactRole ? ` · ${lead.contactRole}` : ""}
+                              </span>
+                            ) : (
+                              <span className="text-gray-700 italic block mt-0.5">no named contact</span>
+                            )}
                             {lead.address && <span className="text-gray-600 truncate block mt-0.5">{lead.address}</span>}
                           </td>
                           <td className="px-3 py-2 hidden sm:table-cell">
@@ -1127,13 +1223,48 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                                   </svg>
                                 )}
                                 <a href={"mailto:" + lead.email} className="text-blue-400 hover:text-blue-300 truncate block">{lead.email}</a>
+                                {lead.emailType === "personal" && (
+                                  <span className="px-1 py-0.2 bg-teal-500/15 text-teal-300 border border-teal-500/30 rounded text-[9px] shrink-0" title="Named mailbox matching a real person">
+                                    personal
+                                  </span>
+                                )}
+                                {lead.emailType === "role" && (
+                                  <span className="px-1 py-0.2 bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded text-[9px] shrink-0" title="Role mailbox such as owner@ or director@">
+                                    role
+                                  </span>
+                                )}
                               </div>
                             ) : (
                               <span className="text-gray-700 italic">no email</span>
                             )}
                           </td>
-                          <td className="px-3 py-2 whitespace-nowrap text-gray-400 hidden md:table-cell">
-                            {lead.phone ?? <span className="text-gray-700">—</span>}
+                          <td className="px-3 py-2 whitespace-nowrap hidden md:table-cell">
+                            {lead.contactPhone ? (
+                              <a
+                                href={"tel:" + lead.contactPhone.replace(/[^\d+]/g, "")}
+                                className="text-fuchsia-300 hover:text-fuchsia-200 block"
+                                title="Direct / personal phone from the business website"
+                              >
+                                {lead.contactPhone}
+                              </a>
+                            ) : lead.phone ? (
+                              <span className="text-gray-400 block">{lead.phone}</span>
+                            ) : (
+                              <span className="text-gray-700">—</span>
+                            )}
+                            {lead.contactPhone && lead.phone && lead.phone !== lead.contactPhone && (
+                              <span className="text-[10px] text-gray-600 block">{lead.phone}</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap hidden lg:table-cell">
+                            {lead.businessStarted || lead.yearsInBusiness != null ? (
+                              <>
+                                {lead.yearsInBusiness != null && <span className="text-amber-300 block">{lead.yearsInBusiness} yrs</span>}
+                                {lead.businessStarted && <span className="text-[10px] text-gray-500 block">since {lead.businessStarted}</span>}
+                              </>
+                            ) : (
+                              <span className="text-gray-700">—</span>
+                            )}
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap text-gray-400 hidden lg:table-cell">{lead.city}</td>
                           <td className="px-3 py-2 whitespace-nowrap text-gray-500 hidden xl:table-cell">{lead.country}</td>

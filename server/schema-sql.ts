@@ -48,6 +48,13 @@ CREATE TABLE IF NOT EXISTS leads (
   email_verified INTEGER DEFAULT 0,
   email_source TEXT,
   email_status TEXT,
+  email_type TEXT,
+  contact_name TEXT,
+  contact_role TEXT,
+  contact_phone TEXT,
+  business_started TEXT,
+  years_in_business INTEGER,
+  contact_enriched_at TIMESTAMP,
   maps_url TEXT,
   pitch_form_url TEXT,
   has_pitch_form INTEGER DEFAULT 0,
@@ -69,6 +76,13 @@ CREATE TABLE IF NOT EXISTS leads (
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'google_maps';
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS email_source TEXT;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS email_status TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS email_type TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS contact_name TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS contact_role TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS contact_phone TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS business_started TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS years_in_business INTEGER;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS contact_enriched_at TIMESTAMP;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS pitch_form_url TEXT;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS has_pitch_form INTEGER DEFAULT 0;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS role_title TEXT;

@@ -7,7 +7,8 @@ import { launchSessionSchema, type SourceType } from "../shared/schema.js";
 import { dispatchScrapeSession, cancelledSessions, pausedSessions, clearInMemoryLeadState } from "./scraper/index.js";
 import { fetchNfxInvestorLists } from "./scraper/nfx-signal-scraper.js";
 import { isAiConfigured } from "./scraper/ai-enricher.js";
-import { verifyEmailAddress, findEmailForBusinessDetailed, hasMXRecord, scoreEmail } from "./scraper/email-finder.js";
+import { verifyEmailAddress, findEmailForBusinessDetailed, hasMXRecord, scoreEmail, classifyEmailType } from "./scraper/email-finder.js";
+import { enrichBusinessContact } from "./scraper/contact-enricher.js";
 import pLimit from "p-limit";
 import { db } from "./db.js";
 import { leads, scrapeSessions } from "../shared/schema.js";
@@ -416,6 +417,7 @@ router.post("/api/leads/email-sweep", async (req: Request, res: Response) => {
             emailVerified: mx ? 1 : 0,
             emailStatus: mx ? "mx_verified" : "unverified",
             emailSource: hit.source,
+            emailType: classifyEmailType(hit.email),
           })
           .where(eq(leads.id, l.id))
           .catch(() => {});
@@ -481,6 +483,7 @@ router.post("/api/leads/email-upgrade", async (req: Request, res: Response) => {
             emailVerified: mx ? 1 : 0,
             emailStatus: mx ? "mx_verified" : "unverified",
             emailSource: hit.source,
+            emailType: classifyEmailType(hit.email),
           })
           .where(eq(leads.id, l.id))
           .catch(() => {});
@@ -489,6 +492,118 @@ router.post("/api/leads/email-upgrade", async (req: Request, res: Response) => {
   );
 
   res.json({ processed: rows.length, upgraded });
+});
+
+// ── People-first contact enrichment ──────────────────────────────────────────
+// Scans each lead's website once for the owner/founder's real name + role, a
+// direct phone, founding year / years in business, and the most personal email
+// available. Generic info@ inboxes are only kept when no named mailbox exists.
+// Rows are marked with contact_enriched_at so repeated runs don't redo work.
+router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+
+  const batchSize = Math.min(2000, Math.max(10, parseInt(String(req.body?.batchSize ?? 250), 10) || 250));
+  const force = req.body?.force === true;
+  const requestedSessionId = parseInt(String(req.body?.sessionId ?? ""), 10);
+  const sessionId = Number.isFinite(requestedSessionId) ? requestedSessionId : null;
+
+  const conds = [
+    eq(leads.userId, userId),
+    isNotNull(leads.website),
+    ne(leads.website, ""),
+  ];
+  if (sessionId !== null) conds.push(eq(leads.sessionId, sessionId));
+  if (!force) conds.push(isNull(leads.contactEnrichedAt));
+
+  const rows = await db
+    .select({
+      id: leads.id,
+      website: leads.website,
+      name: leads.name,
+      phone: leads.phone,
+      email: leads.email,
+      emailType: leads.emailType,
+    })
+    .from(leads)
+    .where(and(...conds))
+    // Random order — same stall fix as email-sweep: walk the whole matching
+    // set across rounds instead of re-reading the same exhausted first-N rows.
+    .orderBy(sql`random()`)
+    .limit(batchSize);
+
+  const limit = pLimit(12);
+  let processed = 0;
+  let people = 0;
+  let directPhones = 0;
+  let founded = 0;
+  let emails = 0;
+
+  await Promise.all(
+    rows.map((lead) =>
+      limit(async () => {
+        processed++;
+        const enrichment = await enrichBusinessContact(lead.website ?? "", {
+          businessName: lead.name,
+          businessPhone: lead.phone,
+          allowEmailGuess: true,
+        }).catch(() => null);
+
+        const updates: Record<string, unknown> = { contactEnrichedAt: new Date() };
+
+        if (enrichment) {
+          if (enrichment.contactName) {
+            updates.contactName = enrichment.contactName;
+            people++;
+          }
+          if (enrichment.contactRole) updates.contactRole = enrichment.contactRole;
+          if (enrichment.contactPhone) {
+            updates.contactPhone = enrichment.contactPhone;
+            directPhones++;
+          }
+          if (enrichment.businessStarted) {
+            updates.businessStarted = enrichment.businessStarted;
+            founded++;
+          }
+          if (enrichment.yearsInBusiness !== null) {
+            updates.yearsInBusiness = enrichment.yearsInBusiness;
+          }
+
+          const currentType =
+            lead.emailType ??
+            (lead.email ? classifyEmailType(lead.email) : null);
+
+          const shouldSetEmail =
+            !lead.email ||
+            (enrichment.email !== null &&
+              enrichment.email !== lead.email &&
+              enrichment.emailType === "personal" &&
+              currentType !== "personal" &&
+              scoreEmail(enrichment.email) > scoreEmail(lead.email));
+
+          if (shouldSetEmail && enrichment.email) {
+            const mx = await hasMXRecord(enrichment.email).catch(() => false);
+            updates.email = enrichment.email;
+            updates.emailVerified = mx ? 1 : 0;
+            updates.emailStatus = mx ? "mx_verified" : "unverified";
+            updates.emailSource = enrichment.emailSource;
+            updates.emailType = enrichment.emailType;
+            emails++;
+          } else if (lead.email && !lead.emailType) {
+            updates.emailType = currentType;
+          }
+        }
+
+        await db
+          .update(leads)
+          .set(updates)
+          .where(eq(leads.id, lead.id))
+          .catch(() => {});
+      }),
+    ),
+  );
+
+  res.json({ processed, people, directPhones, founded, emails });
 });
 
 // ── Paginated leads (session-specific) ────────────────────────────────────────
@@ -503,12 +618,22 @@ router.get("/api/sessions/:id/leads", async (req: Request, res: Response) => {
   const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit ?? "50"), 10)));
   const pitchFormOnly = req.query.pitchFormOnly === "true";
   const hasEmailOnly  = req.query.hasEmail === "true";
+  const contactOnly   = req.query.contactOnly === "true";
   const investorType  = String(req.query.investorType ?? "").trim();
   const geoFocus      = String(req.query.geoFocus ?? "").trim();
 
   const conds = [eq(leads.sessionId, sessionId), eq(leads.userId, userId)];
   if (pitchFormOnly) conds.push(eq(leads.hasPitchForm, 1));
   if (hasEmailOnly) conds.push(isNotNull(leads.email), ne(leads.email, ""));
+  if (contactOnly) {
+    conds.push(
+      or(
+        isNotNull(leads.contactName),
+        isNotNull(leads.contactPhone),
+        isNotNull(leads.roleTitle),
+      )!,
+    );
+  }
   if (investorType) conds.push(ilike(leads.investorType, `%${investorType}%`));
   if (geoFocus === "global") conds.push(eq(leads.geoFocus, "global"));
   else if (geoFocus === "regional") conds.push(eq(leads.geoFocus, "regional"));
@@ -544,6 +669,9 @@ router.get("/api/stats", async (req: Request, res: Response) => {
       avgReviews:     sql<number>`cast(coalesce(round(avg(${leads.reviewsCount})::numeric, 1), 0) as float)`,
       withWebsite:    sql<number>`cast(count(${leads.website}) as int)`,
       withMapsUrl:    sql<number>`cast(count(${leads.mapsUrl}) as int)`,
+      peopleNamed:    sql<number>`cast(count(${leads.contactName}) as int)`,
+      directPhones:   sql<number>`cast(count(${leads.contactPhone}) as int)`,
+      withFounded:    sql<number>`cast(count(${leads.businessStarted}) as int)`,
     })
     .from(leads)
     .where(eq(leads.userId, userId));
@@ -551,6 +679,7 @@ router.get("/api/stats", async (req: Request, res: Response) => {
   res.json(row ?? {
     totalLeads: 0, totalEmails: 0, totalPhones: 0, verifiedEmails: 0,
     totalReviews: 0, avgReviews: 0, withWebsite: 0, withMapsUrl: 0,
+    peopleNamed: 0, directPhones: 0, withFounded: 0,
   });
 });
 
@@ -569,6 +698,9 @@ router.get("/api/leads/search", async (req: Request, res: Response) => {
     eq(leads.userId, userId),
     or(
       ilike(leads.name,         `%${q}%`),
+      ilike(leads.contactName,  `%${q}%`),
+      ilike(leads.contactRole,  `%${q}%`),
+      ilike(leads.contactPhone, `%${q}%`),
       ilike(leads.niche,        `%${q}%`),
       ilike(leads.city,         `%${q}%`),
       ilike(leads.email,        `%${q}%`),
@@ -669,7 +801,9 @@ type LeadRow = typeof leads.$inferSelect;
 
 function buildCSV(rows: LeadRow[]): string {
   const header = [
-    "Source", "Niche", "Name", "Role / Title", "Firm / Company", "Investor Type",
+    "Source", "Niche", "Name", "Contact Person", "Contact Role", "Contact Phone",
+    "Email Type", "Business Started", "Years in Business",
+    "Role / Title", "Firm / Company", "Investor Type",
     "Accepts Global Founders", "Stages", "Sectors", "Check Size", "Fund Size",
     "City", "Country", "Address", "Phone",
     "Email", "Email Source", "Email Status", "Email Verified",
@@ -682,6 +816,12 @@ function buildCSV(rows: LeadRow[]): string {
     csv(l.sourceType ?? "google_maps"),
     csv(l.niche),
     csv(l.name),
+    csv(l.contactName ?? ""),
+    csv(l.contactRole ?? ""),
+    csv(l.contactPhone ?? ""),
+    csv(l.emailType ?? ""),
+    csv(l.businessStarted ?? ""),
+    l.yearsInBusiness ?? "",
     csv(l.roleTitle ?? ""),
     csv(l.firmName ?? ""),
     csv(l.investorType ?? ""),

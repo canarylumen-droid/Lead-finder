@@ -5,7 +5,8 @@ import { db } from "../db.js";
 import { leads, scrapeSessions, type InsertLead } from "../../shared/schema.js";
 import { eq } from "drizzle-orm";
 import { scraperEvents } from "../events.js";
-import { findEmailForBusiness, hasMXRecord } from "./email-finder.js";
+import { hasMXRecord } from "./email-finder.js";
+import { enrichBusinessContact } from "./contact-enricher.js";
 import {
   cancelledSessions,
   pausedSessions,
@@ -95,8 +96,9 @@ async function saveLead(
   website: string | null,
   globalSeen: Set<string>,
 ) {
-  // Email-mandatory: skip businesses without a website (email can never be found)
-  if (!website) return;
+  // Phone-only businesses are still useful now that the goal is personal
+  // contact data — don't require a website just to enumerate an email.
+  if (!website && !data.phone) return;
 
   // Cross-session dedup: skip if this user already has this business+city
   // (keys are normalised so "Joe's Plumbing" / "Joes Plumbing LLC" match).
@@ -132,25 +134,57 @@ async function saveLead(
     emitUpdate(sessionId, state, "running");
   }
 
-  // Async email finding — never blocks map scraping
+  // People-first website enrichment — never blocks map scraping.
+  // Extracts the owner/founder's real name + role, a direct phone, founding
+  // year/years in business, and the most personal email the site exposes.
   if (website) {
     const lid = insertedId;
     emailLimit(async () => {
-      const email = await withTimeout(findEmailForBusiness(website), 18_000, null);
-      if (!email) return;
-      const mx = await withTimeout(hasMXRecord(email), 4_000, false);
-      await db
-        .update(leads)
-        .set({ email, emailVerified: mx ? 1 : 0 })
+      const enrichment = await withTimeout(
+        enrichBusinessContact(website, {
+          businessName: data.name,
+          businessPhone: data.phone ?? null,
+          allowEmailGuess: true,
+        }),
+        40_000,
+        undefined,
+      );
+
+      // Timed out — leave contact_enriched_at NULL so a later backfill retries.
+      if (enrichment === undefined) return;
+
+      const updates: Record<string, unknown> = { contactEnrichedAt: new Date() };
+      if (enrichment) {
+        if (enrichment.contactName)   updates.contactName   = enrichment.contactName;
+        if (enrichment.contactRole)   updates.contactRole   = enrichment.contactRole;
+        if (enrichment.contactPhone)  updates.contactPhone  = enrichment.contactPhone;
+        if (enrichment.businessStarted) updates.businessStarted = enrichment.businessStarted;
+        if (enrichment.yearsInBusiness !== null) updates.yearsInBusiness = enrichment.yearsInBusiness;
+
+        if (enrichment.email) {
+          const mx = await withTimeout(hasMXRecord(enrichment.email), 4_000, false);
+          updates.email         = enrichment.email;
+          updates.emailVerified = mx ? 1 : 0;
+          updates.emailStatus   = mx ? "mx_verified" : "unverified";
+          updates.emailSource   = enrichment.emailSource;
+          updates.emailType     = enrichment.emailType;
+        }
+      }
+
+      await (db.update(leads) as any)
+        .set(updates)
         .where(eq(leads.id, lid))
         .catch(() => {});
-      state.emailCount++;
-      await db
-        .update(scrapeSessions)
-        .set({ emailCount: state.emailCount })
-        .where(eq(scrapeSessions.id, sessionId))
-        .catch(() => {});
-      emitUpdate(sessionId, state, "running");
+
+      if (enrichment?.email) {
+        state.emailCount++;
+        await db
+          .update(scrapeSessions)
+          .set({ emailCount: state.emailCount })
+          .where(eq(scrapeSessions.id, sessionId))
+          .catch(() => {});
+        emitUpdate(sessionId, state, "running");
+      }
     }).catch(() => {});
   }
 }

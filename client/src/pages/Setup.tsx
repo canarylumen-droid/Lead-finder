@@ -64,7 +64,7 @@ const SOURCE_OPTIONS: Array<{
     group: "businesses",
     title: "Local Businesses (Google Maps)",
     badge: "Classic",
-    desc: "Scrapes local business listings from Google Maps and extracts verified emails from their websites.",
+    desc: "Scrapes local business listings from Google Maps, then finds the owner/founder's real name, direct phone, founding year and most personal email on their website — phone-only listings included.",
   },
 ];
 
@@ -976,12 +976,21 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                   <div className="flex items-center justify-between pt-4 border-t border-gray-800">
                     <div>
                       <p className="text-sm font-medium text-white">Include Phone Numbers</p>
-                      <p className="text-xs text-gray-500 mt-0.5">Scraped directly from Google Maps listings.</p>
+                      <p className="text-xs text-gray-500 mt-0.5">Business numbers from Google Maps, plus direct/mobile numbers found on the website.</p>
                     </div>
                     <button type="button" data-testid="switch-phone" onClick={() => setIncludePhone(!includePhone)}
                       className={`relative w-10 h-6 rounded-full transition-colors ${includePhone ? "bg-green-500" : "bg-gray-700"}`}>
                       <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${includePhone ? "translate-x-5" : "translate-x-1"}`} />
                     </button>
+                  </div>
+
+                  <div className="pt-4 border-t border-gray-800">
+                    <p className="text-sm font-medium text-white">People-First Contact Enrichment</p>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Every lead with a website is scanned for the owner/founder&apos;s real name and role, a direct phone,
+                      the founding year / years in business, and the most personal email available. Named mailboxes always
+                      beat info@, and guesses are only used when the site publishes nothing better.
+                    </p>
                   </div>
                 </>
               ) : (
