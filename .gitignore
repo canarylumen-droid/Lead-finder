@@ -18,3 +18,5 @@ out-tsc/
 Thumbs.db
 npm-debug.log*
 yarn-error.log*
+
+leads-export.csv
