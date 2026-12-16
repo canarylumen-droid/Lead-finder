@@ -582,15 +582,70 @@ export interface EmailVerifyResult {
   mxHost: string | null;
 }
 
-async function resolveBestMx(domain: string): Promise<string | null> {
-  try {
-    const records = await dns.resolveMx(domain);
-    if (!records || records.length === 0) return null;
-    records.sort((a, b) => a.priority - b.priority);
-    return records[0].exchange;
-  } catch {
-    return null;
+// ── MX resolution with transient-failure awareness ───────────────────────────
+// A DNS timeout or throttled resolver must NOT be read as "domain has no MX" —
+// that bogus verdict silently marks thousands of real mailboxes invalid.
+// lookupMx distinguishes: host found / authoritatively none / transient
+// (retry later). Successful answers are cached in-process; confirmed "no MX"
+// answers get a short negative cache; transient failures are never cached.
+const mxCache = new Map<string, string>();            // domain → best MX host
+const noMxCache = new Map<string, number>();          // domain → checked-at (10 min TTL)
+const MX_NEGATIVE_TTL_MS = 10 * 60_000;
+
+type MxLookup =
+  | { kind: "host"; host: string }
+  | { kind: "no_mx" }
+  | { kind: "transient" };
+
+/** ENOTFOUND/ENODATA are authoritative "no such record"; anything else (and a
+ *  missing code) is a resolver hiccup — retry, never conclude "no MX". */
+function isTransientDnsCode(code: string | undefined): boolean {
+  if (!code) return true;
+  return code !== "ENOTFOUND" && code !== "ENODATA";
+}
+
+async function lookupMx(domain: string): Promise<MxLookup> {
+  const cached = mxCache.get(domain);
+  if (cached) return { kind: "host", host: cached };
+  const negAt = noMxCache.get(domain);
+  if (negAt !== undefined && Date.now() - negAt < MX_NEGATIVE_TTL_MS) return { kind: "no_mx" };
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const records = await dns.resolveMx(domain);
+      if (records.length > 0) {
+        records.sort((a, b) => a.priority - b.priority);
+        const host = records[0].exchange;
+        mxCache.set(domain, host);
+        return { kind: "host", host };
+      }
+      // No MX records → RFC 5321 implicit MX: fall back to the domain's A record.
+      let addrs: string[] = [];
+      try {
+        addrs = await dns.resolve4(domain);
+      } catch (aErr) {
+        if (isTransientDnsCode((aErr as NodeJS.ErrnoException)?.code)) throw aErr; // retry
+      }
+      if (addrs.length > 0) {
+        mxCache.set(domain, domain);
+        return { kind: "host", host: domain };
+      }
+      noMxCache.set(domain, Date.now());
+      return { kind: "no_mx" };
+    } catch (err) {
+      if (!isTransientDnsCode((err as NodeJS.ErrnoException)?.code)) {
+        noMxCache.set(domain, Date.now());
+        return { kind: "no_mx" };
+      }
+      await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+    }
   }
+  return { kind: "transient" };
+}
+
+async function resolveBestMx(domain: string): Promise<string | null> {
+  const r = await lookupMx(domain);
+  return r.kind === "host" ? r.host : null;
 }
 
 function smtpProbeHost(
@@ -680,22 +735,30 @@ export async function verifyEmailAddress(
   const domain = email.split("@")[1]?.toLowerCase();
   if (!domain) return { valid: false, status: "invalid", mxHost: null };
 
-  const mxHost = await resolveBestMx(domain);
-  if (!mxHost) {
+  const mx = await lookupMx(domain);
+  if (mx.kind === "transient") {
+    // DNS couldn't answer (timeout/throttling) — UNKNOWN, not invalid.
+    // The caller may recheck; a real mailbox is never condemned on a hiccup.
+    return { valid: false, status: "unverified", mxHost: null };
+  }
+  if (mx.kind === "no_mx") {
+    // Authoritative: the domain publishes no mail exchanger at all.
     return { valid: false, status: "invalid", mxHost: null };
   }
 
   if (opts.smtpCheck === false) {
-    return { valid: true, status: "mx_verified", mxHost };
+    return { valid: true, status: "mx_verified", mxHost: mx.host };
   }
 
   const bogus = `lf_check_${Math.random().toString(36).slice(2, 10)}@${domain}`;
-  const probe = await smtpProbeHost(mxHost, email, bogus, 4000);
+  const probe = await smtpProbeHost(mx.host, email, bogus, 4000);
 
-  if (probe === "invalid") return { valid: false, status: "invalid", mxHost };
-  if (probe === "smtp_verified") return { valid: true, status: "smtp_verified", mxHost };
-  if (probe === "catch_all") return { valid: true, status: "catch_all", mxHost };
-  return { valid: true, status: "mx_verified", mxHost };
+  if (probe === "invalid") return { valid: false, status: "invalid", mxHost: mx.host };
+  if (probe === "smtp_verified") return { valid: true, status: "smtp_verified", mxHost: mx.host };
+  if (probe === "catch_all") return { valid: true, status: "catch_all", mxHost: mx.host };
+  // Port 25 unreachable / greylisted: the MX exists but the mailbox couldn't
+  // be confirmed — retryable, and never treated as a fake address.
+  return { valid: true, status: "mx_verified", mxHost: mx.host };
 }
 
 // ─── Investor / Decision-Maker Email Finder ───────────────────────────────────

@@ -676,15 +676,65 @@ router.post("/api/leads/delete-no-email", async (req: Request, res: Response) =>
   });
 });
 
+// ── Delete leads whose email is proven fake (port-25 verdict) ────────────────
+// Only removes addresses the MX actually condemned: RCPT TO answered 5xx, or
+// the domain authoritatively publishes no mail exchanger. Statuses that mean
+// "couldn't check" — unverified (DNS hiccup) and mx_verified (port 25
+// unreachable from here) — are NOT proof of a fake address and are kept.
+// Cursor-driven: loop until processed === 0.
+router.post("/api/leads/delete-invalid-emails", async (req: Request, res: Response) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+
+  const batchSize = Math.min(5000, Math.max(50, parseInt(String(req.body?.batchSize ?? 1000), 10) || 1000));
+  const hasCursor = req.body?.afterId !== undefined && req.body?.afterId !== null;
+  const afterIdRaw = parseInt(String(req.body?.afterId ?? "0"), 10);
+  const afterId = Number.isFinite(afterIdRaw) && afterIdRaw > 0 ? afterIdRaw : 0;
+
+  const conds = [
+    eq(leads.userId, userId),
+    eq(leads.emailStatus, "invalid"),
+  ];
+  if (hasCursor) conds.push(gt(leads.id, afterId));
+
+  const rows = await db
+    .select({ id: leads.id })
+    .from(leads)
+    .where(and(...conds))
+    .orderBy(asc(leads.id))
+    .limit(batchSize);
+
+  const ids = rows.map((r) => r.id);
+  let deleted = 0;
+  if (ids.length > 0) {
+    await db
+      .delete(leads)
+      .where(inArray(leads.id, ids))
+      .returning({ id: leads.id })
+      .then((out) => { deleted = out.length; })
+      .catch(() => {});
+  }
+
+  res.json({
+    processed: rows.length,
+    deleted,
+    lastId: rows.length > 0 ? rows[rows.length - 1].id : afterId,
+  });
+});
+
 // ── SMTP-verify every stored email (can the mailbox actually receive?) ────────
-// Connects to the domain's MX server and asks it (RCPT TO) whether THIS
-// mailbox accepts mail:
+// Connects to the domain's MX server over port 25 and asks it (RCPT TO)
+// whether THIS mailbox accepts mail:
 //   smtp_verified — the MX confirmed the exact mailbox
 //   catch_all     — the domain accepts everything (deliverable, not personal)
-//   invalid       — rejected, or the domain has no MX at all
-//   mx_verified   — port 25 unreachable, only the MX record confirmed
+//   invalid       — the MX rejected it (5xx), or the domain authoritatively
+//                   publishes no mail exchanger at all
+//   mx_verified   — port 25 unreachable from here, only the MX record confirmed
+//   unverified    — DNS could not answer (timeout/throttling) → retry later,
+//                   NEVER treated as invalid
 // Writes emailVerified/emailStatus per lead. Cursor-driven: loop until
-// processed === 0.
+// processed === 0. Pass `only: "unverified"` to recheck just the rows whose
+// last DNS lookup failed or whose port-25 probe was unreachable.
 router.post("/api/leads/verify-emails", async (req: Request, res: Response) => {
   const userId = requireUser(req, res);
   if (!userId) return;
@@ -693,12 +743,21 @@ router.post("/api/leads/verify-emails", async (req: Request, res: Response) => {
   const hasCursor = req.body?.afterId !== undefined && req.body?.afterId !== null;
   const afterIdRaw = parseInt(String(req.body?.afterId ?? "0"), 10);
   const afterId = Number.isFinite(afterIdRaw) && afterIdRaw > 0 ? afterIdRaw : 0;
+  const onlyUnverified = req.body?.only === "unverified";
 
   const conds = [
     eq(leads.userId, userId),
     isNotNull(leads.email),
     ne(leads.email, ""),
   ];
+  if (onlyUnverified) {
+    const recheck = or(
+      isNull(leads.emailStatus),
+      eq(leads.emailStatus, "unverified"),
+      eq(leads.emailStatus, "mx_verified"),
+    );
+    if (recheck) conds.push(recheck);
+  }
   if (hasCursor) conds.push(gt(leads.id, afterId));
 
   const rows = await db
@@ -712,7 +771,8 @@ router.post("/api/leads/verify-emails", async (req: Request, res: Response) => {
   let smtpVerified = 0;
   let catchAll = 0;
   let invalid = 0;
-  let unreachable = 0;
+  let mxOnly = 0;
+  let unknown = 0;
 
   await Promise.all(
     rows.map((row) =>
@@ -723,7 +783,8 @@ router.post("/api/leads/verify-emails", async (req: Request, res: Response) => {
         if (r.status === "smtp_verified") smtpVerified++;
         else if (r.status === "catch_all") catchAll++;
         else if (r.status === "invalid") invalid++;
-        else unreachable++;
+        else if (r.status === "unverified") unknown++;
+        else mxOnly++;
 
         await db
           .update(leads)
@@ -739,7 +800,8 @@ router.post("/api/leads/verify-emails", async (req: Request, res: Response) => {
     smtpVerified,
     catchAll,
     invalid,
-    unreachable,
+    mxOnly,
+    unknown,
     lastId: rows.length > 0 ? rows[rows.length - 1].id : afterId,
   });
 });
