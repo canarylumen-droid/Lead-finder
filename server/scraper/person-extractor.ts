@@ -25,12 +25,14 @@ export interface PersonExtractionOptions {
 }
 
 const ROLE_PATTERNS: Array<{ re: RegExp; label: string; weight: number }> = [
-  { re: /\b(?:co[- ]?founder|founder|founded by)\b/i, label: "Founder", weight: 90 },
-  { re: /\b(?:co[- ]?owner|owner|proprietor|proprietress)\b/i, label: "Owner", weight: 90 },
-  { re: /\b(?:president|ceo|chief executive(?: officer)?|managing director|managing partner)\b/i, label: "President / CEO", weight: 80 },
-  { re: /\b(?:general manager|operations director|director of operations)\b/i, label: "Director", weight: 65 },
-  { re: /\b(?:director|principal|partner)\b/i, label: "Director", weight: 60 },
-  { re: /\b(?:manager|supervisor|foreman|lead technician|master plumber|master electrician)\b/i, label: "Manager", weight: 45 },
+  // English + local-language equivalents — many lead sites are not written in
+  // English ("Fundador: Juan Pérez", "Geschäftsführer: Hans Müller").
+  { re: /\b(?:co[- ]?founders?|founders?|founded by|established by|created by|built by|fundador(?:a)?|fondateur(?:rice)?|gr[uü]nder|fundatore|oprichter|za[łl]o[żz]yciel)\b/i, label: "Founder", weight: 90 },
+  { re: /\b(?:co[- ]?owners?|owners?|proprietors?|proprietress|owner[- ]operators?|run by|started by|owned and operated by|due[ñn]o|dueno|propietari[oa]|propri[ée]taire|inhaber|eigent[uü]mer|titolare|dono|eigenaar|w[łl]a[śs]ciciel)\b/i, label: "Owner", weight: 90 },
+  { re: /\b(?:presidents?|ceo|chief executive(?: officer)?|managing directors?|managing partners?|gerente(?: general)?|pr[eé]sident|gesch[aä]ftsf[uü]hrer|amministratore delegato|directeur-g[eé]n[eé]ral|dyrektor)\b/i, label: "President / CEO", weight: 80 },
+  { re: /\b(?:general managers?|operations directors?|director of operations|g[eé]rant)\b/i, label: "Director", weight: 65 },
+  { re: /\b(?:directors?|principals?|partners?|responsable|responsabile|directeur|direttore)\b/i, label: "Director", weight: 60 },
+  { re: /\b(?:managers?|supervisors?|foremen|lead technicians?|master plumbers?|master electricians?|encargad[oa]|kierownik)\b/i, label: "Manager", weight: 45 },
   { re: /\b(?:meet the team|our team|team member|team)\b/i, label: "Team", weight: 20 },
 ];
 
@@ -212,6 +214,37 @@ export function isLikelyPersonName(raw: string): boolean {
   return realWords >= 2;
 }
 
+/**
+ * Words that are fine in a two-word name context but are never a first name
+ * on their own ("Owner: Studio", "James – Est"). Companion to NAME_STOP for
+ * single-token extractions.
+ */
+const SINGLE_NAME_STOP = new Set<string>([
+  "est", "estd", "inc", "llc", "ltd", "co", "uk", "usa", "llp", "plc",
+  "studio", "creative", "custom", "premier", "luxury", "elite", "master",
+  "senior", "junior", "direct", "global", "national", "official", "whole",
+  "total", "complete", "general", "main", "front", "back", "home", "best",
+  "top", "new", "free", "welcome", "open", "online", "local", "family",
+  "quality", "premises", "located", "based", "serving", "familyrun",
+]);
+
+/**
+ * True for a plausible single-token first name ("Owner: James"). Stricter
+ * than isLikelyPersonName because there is no second word to corroborate it:
+ * pure letters only, 3–18 chars, and outside every service/website word.
+ */
+export function isLikelyFirstName(raw: string): boolean {
+  const name = cleanPersonName(raw);
+  if (!name) return false;
+  const bare = name.replace(/[.'’\-]/g, "");
+  if (!/^\p{L}{3,18}$/u.test(bare)) return false;
+  // Glued UI text ("CustomersWhat") — same rule as isLikelyPersonName.
+  if (/[a-z][A-Z]/.test(name)) return false;
+  const lower = bare.toLowerCase();
+  if (NAME_STOP.has(lower) || SINGLE_NAME_STOP.has(lower)) return false;
+  return true;
+}
+
 function roleFromContext(context: string): { label: string; weight: number } | null {
   for (const pattern of ROLE_PATTERNS) {
     if (pattern.re.test(context)) return { label: pattern.label, weight: pattern.weight };
@@ -288,7 +321,7 @@ function roleFromKey(key: string): string | null {
  */
 function collectJsonLdPeople(
   $: cheerio.CheerioAPI,
-  add: (name: string, role: string | null, score: number) => void,
+  add: (name: string, role: string | null, score: number, allowSingle?: boolean) => void,
 ): void {
   const nodes: Array<Record<string, unknown>> = [];
 
@@ -362,7 +395,7 @@ function collectJsonLdPeople(
 function extractPeopleFromText(
   text: string,
   opts: PersonExtractionOptions,
-  add: (name: string, role: string | null, score: number) => void,
+  add: (name: string, role: string | null, score: number, allowSingle?: boolean) => void,
 ): void {
   const runRe =
     /(?<![\p{L}\p{N}'’.\-])((?:\p{Lu}[\p{L}'’.\-]{1,26})(?:\s+(?:\p{Lu}[\p{L}'’.\-]{1,26})){1,3})(?![\p{L}\p{N}])/gu;
@@ -388,6 +421,38 @@ function extractPeopleFromText(
       }
     }
   }
+
+  // "Owner: James" / "James — Founder": some sites print only a first name.
+  // The run extractor above needs two words and isLikelyPersonName needs two
+  // words — so handle first-name-only mentions here, gated hard on the token
+  // sitting IMMEDIATELY next to a real role word (never bare headings).
+  const strongRoleSource =
+    "co[- ]?founders?|founders?|co[- ]?owners?|owners?|proprietors?|proprietress|" +
+    "presidents?|ceo|chief executive(?: officer)?|managing directors?|managing partners?|" +
+    "directors?|principals?|partners?|managers?|supervisors?|general managers?";
+  const singleMentions: Array<{ re: RegExp; roleIdx: number; nameIdx: number }> = [
+    {
+      re: new RegExp(`\\b(${strongRoleSource})\\b\\s*[:\\-–—]\\s*(\\p{Lu}[\\p{L}'’.\\-]{1,17})`, "gu"),
+      roleIdx: 1,
+      nameIdx: 2,
+    },
+    {
+      re: new RegExp(`(\\p{Lu}[\\p{L}'’.\\-]{1,17})\\s*[–—\\-]\\s*\\b(${strongRoleSource})\\b`, "gu"),
+      roleIdx: 2,
+      nameIdx: 1,
+    },
+  ];
+  for (const { re, roleIdx, nameIdx } of singleMentions) {
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(text))) {
+      const token = match[nameIdx];
+      if (!token || !isLikelyFirstName(token)) continue;
+      // Score 72: above an unlabeled full name, below any role-labeled one —
+      // "Owner: James" outranks "Jane Doe" with no title, but "John Smith
+      // Founder" (95) still wins when both exist.
+      add(token, normalizeRole(match[roleIdx]), 72, true);
+    }
+  }
 }
 
 /**
@@ -406,7 +471,7 @@ const NAME_PHRASES: Array<{ re: RegExp; weight: number }> = [
 
 function extractPeopleFromPhrases(
   text: string,
-  add: (name: string, role: string | null, score: number) => void,
+  add: (name: string, role: string | null, score: number, allowSingle?: boolean) => void,
 ): void {
   const nameRun = /((?:[A-Z][\p{L}'’.\-]{1,26})(?:\s+(?:[A-Z][\p{L}'’.\-]{1,26})){1,2})/gu;
 
@@ -446,9 +511,13 @@ export function extractPersonCandidatesFromHtml(
 
   const found = new Map<string, PersonCandidate>();
   const businessKey = opts.businessName ? normalizeKey(opts.businessName) : "";
-  const add = (rawName: string, role: string | null, score: number): void => {
+  const add = (rawName: string, role: string | null, score: number, allowSingle = false): void => {
     const name = cleanPersonName(rawName);
-    if (!name || !isLikelyPersonName(name)) return;
+    if (!name) return;
+    const plausible = allowSingle
+      ? isLikelyPersonName(name) || isLikelyFirstName(name)
+      : isLikelyPersonName(name);
+    if (!plausible) return;
 
     const parts = name.split(" ");
     const firstName = parts[0] ?? "";
@@ -475,6 +544,14 @@ export function extractPersonCandidatesFromHtml(
 
   collectJsonLdPeople($, add);
 
+  // The site's author metadata is often the only name on the page
+  // (<meta name="author" content="John Smith"> / <title>John Smith – Owner…).
+  const metaAuthor = $('meta[name="author"], meta[property="author"]')
+    .first()
+    .attr("content")
+    ?.trim();
+  if (metaAuthor) add(metaAuthor, null, 65, true);
+
   // Cheerio's text() glues block elements together ("Customer ReviewsOur
   // Team"), which fabricates fake capitalised runs. Insert separators first.
   $("script, style, noscript, svg, iframe, template").remove();
@@ -489,10 +566,15 @@ export function extractPersonCandidatesFromHtml(
   // Team cards often carry the real name in alt/title/aria-label text
   // ("John Smith — Founder") while the visible caption is just a photo. Only
   // attributes that actually LABEL a role are useful — a bare image alt like
-  // "Power Washing" would otherwise be read as a person's name.
+  // "Power Washing" would otherwise be read as a person's name. Built from
+  // ROLE_PATTERNS (manager level and above) so it stays in sync with them.
   const attributeText: string[] = [];
-  const attributeRoleRe =
-    /\b(?:co[- ]?founder|founder|founded by|co[- ]?owner|owner|proprietor|proprietress|president|ceo|chief executive|managing director|managing partner|director|principal|partner|manager|supervisor|foreman|master plumber|master electrician|meet the team|team member)\b/i;
+  const attributeRoleRe = new RegExp(
+    ROLE_PATTERNS.filter((pattern) => pattern.weight >= 40)
+      .map((pattern) => pattern.re.source)
+      .join("|"),
+    "i",
+  );
   $("[alt], [title], [aria-label]").each((_, element) => {
     for (const attr of ["alt", "title", "aria-label"]) {
       const value = $(element).attr(attr)?.trim();
@@ -507,7 +589,9 @@ export function extractPersonCandidatesFromHtml(
     }
   });
 
-  const text = [$.text(), ...attributeText]
+  // <title> carries names the body never shows ("John Smith – Owner | Acme").
+  const titleText = $("title").text().replace(/\s+/g, " ").trim();
+  const text = [titleText, $.text(), ...attributeText]
     .join("  ")
     .replace(/\u00a0/g, " ")
     .replace(/\s+/g, " ")

@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import { promises as dns } from "dns";
 import net from "net";
-import { extractPersonCandidatesFromHtml, isLikelyPersonName } from "./person-extractor.js";
+import { extractPersonCandidatesFromHtml, isLikelyFirstName, isLikelyPersonName } from "./person-extractor.js";
 
 // ─── Department emails that always reply — never filter these ─────────────────
 // Even if the domain is generic (gmail/outlook), these local parts are legit contacts.
@@ -119,6 +119,7 @@ const DEPT_LOCAL = new Set([
   "feedback", "webmaster", "postmaster", "abuse", "hr", "careers", "jobs",
   "hiring", "partnership", "partners", "collab", "customers",
   "frontdesk", "front", "desk", "general", "corporate", "main", "mail",
+  "inquiries", "inquiry", "newsletter", "mailing", "press", "post",
 ]);
 const ROLE_LOCAL = new Set([
   "director", "ceo", "owner", "manager", "management", "president",
@@ -127,18 +128,24 @@ const ROLE_LOCAL = new Set([
 
 export function scoreEmail(email: string): number {
   const local = email.split("@")[0].toLowerCase();
+  // Department inboxes (incl. compound sales.team@) sit at the bottom.
+  if (isGenericEmail(email)) return 50;
   if (/^[a-z0-9_]+([.][a-z0-9_]+)+$/.test(local)) return 100; // first.last@ — a named human
   if (ROLE_LOCAL.has(local)) return 90;                        // owner@/director@… addressed to a role
-  if (DEPT_LOCAL.has(local)) return 50;                        // info@/contact@… generic inbox
-  if (/^[a-z][a-z0-9_]{1,63}$/.test(local)) return 70;         // single word — a first name or named mailbox
+  if (/^[a-z][a-z0-9_]{1,63}$/.test(local)) return 95;         // james@ — a first-name mailbox beats any role box
   return 10;
 }
 
 export type EmailType = "personal" | "role" | "department" | "generic";
 
 /**
- * Classify how personal an address is. When a person's name is known, matching
- * mailboxes are always "personal" even if the local part is only a first name.
+ * Classify how personal an address is.
+ *  - personal  — a real person's name: james.smith@, john.paul.smith@, or a
+ *                plain first-name mailbox (james@); also any mailbox that
+ *                matches a name printed on the site.
+ *  - role      — owner@/manager@/director@… (a job title, not a person)
+ *  - department— info@/support@/sales.team@… (a shared company inbox)
+ *  - generic   — anything else
  */
 export function classifyEmailType(
   email: string,
@@ -173,7 +180,10 @@ export function classifyEmailType(
     if (parts.some((p) => ROLE_LOCAL.has(p))) return "role";
     if (parts.some((p) => DEPT_LOCAL.has(p))) return "department";
   }
-  if (/^[a-z]+[._-][a-z]+$/.test(local)) return "personal";
+  if (/^[a-z]+([._-][a-z]+)+$/.test(local)) return "personal"; // james.smith@ / john.paul.smith@
+  // A plain first-name mailbox (james@) is a named human — personal by
+  // definition — while odd unknown shapes stay "generic".
+  if (/^[a-z][a-z0-9_]{1,63}$/.test(local)) return "personal";
   return "generic";
 }
 
@@ -206,6 +216,19 @@ export function nameFromEmail(email: string): string | null {
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
   return isLikelyPersonName(name) ? name : null;
+}
+
+/**
+ * "james@…" → "James": a plain first-name mailbox is exactly the person the
+ * lead is missing. Only runs after every department/role word was excluded
+ * (the Email column only ever holds person-name mailboxes), so `studio@` and
+ * `bookings@` can never become a contact.
+ */
+export function firstFromEmail(email: string): string | null {
+  const local = (email.split("@")[0] ?? "").toLowerCase();
+  if (!/^[a-z]{3,24}$/.test(local)) return null;
+  if (!isLikelyFirstName(local)) return null;
+  return local.charAt(0).toUpperCase() + local.slice(1);
 }
 
 /** personal > role > generic > department — candidate ranking for mailboxes. */

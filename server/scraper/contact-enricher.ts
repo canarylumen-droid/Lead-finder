@@ -11,6 +11,7 @@ import {
   isGenericEmail,
   isRelatedDomain,
   nameFromEmail,
+  firstFromEmail,
   scoreEmail,
   emailTypeRank,
   CONTACT_PATHS,
@@ -37,7 +38,10 @@ export interface BusinessContactEnrichment {
   email: string | null;
   emailSource: "website_scraped" | "pattern_guess" | null;
   emailType: EmailType | null;
-  /** Department inbox (info@/support@…) found on the site — archive, don't send. */
+  /**
+   * Non-person inbox found on the site (info@/support@… or owner@/manager@…)
+   * — parked here for reference, never the main email.
+   */
   genericEmail: string | null;
   contactName: string | null;
   contactRole: string | null;
@@ -575,11 +579,11 @@ export async function enrichBusinessContact(
   let email = bestEmail?.email ?? null;
   let emailType = email ? classifyEmailForPeople(email, people) : null;
 
-  // Department inboxes (info@/support@…) are never stored as a lead's email:
-  // park the address in genericEmail so nothing is lost, and leave `email`
-  // empty so the row keeps being re-hunted for a real personal address.
+  // Department AND role inboxes are never stored as a lead's email: park the
+  // address (info@… or owner@…) in genericEmail so nothing is lost, and leave
+  // `email` empty so the row keeps being re-hunted for a real name mailbox.
   let genericEmail: string | null = null;
-  if (email && emailType === "department") {
+  if (email && (emailType === "department" || emailType === "role")) {
     genericEmail = email;
     email = null;
     emailType = null;
@@ -587,10 +591,10 @@ export async function enrichBusinessContact(
   }
 
   // A named mailbox often IS the owner: derive "John Smith" from
-  // john.smith@… when the page itself printed no person.
+  // john.smith@… (or "James" from james@) when the page printed no person.
   let contactName: string | null = bestPerson?.name ?? null;
   if (!contactName && email && emailType === "personal") {
-    contactName = nameFromEmail(email);
+    contactName = nameFromEmail(email) ?? firstFromEmail(email);
   }
 
   if (!contactName && !contactPhone && !age.started && !email && !genericEmail) return null;

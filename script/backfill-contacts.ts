@@ -5,24 +5,23 @@
  * strictly forward-only: no row is ever crawled twice, and the run terminates
  * on its own (processed === 0).
  *
- *   Pass A — every lead not yet enriched: fills contactName / contactRole /
- *            contactPhone / businessStarted / yearsInBusiness and any email
- *            the site publishes.
- *   Pass B — rows where the first crawl returned nothing at all (dead DNS,
- *            bot wall, timeout): one forced retry to catch transient failures.
- *   Pass C — every lead still without an email (including ones whose
- *            department inbox info@… was purged): hunt again for a real
- *            personal/role address. Each row once per run via the cursor.
+ *   Pass D — every lead without a contact name: one crawl fills the owner
+ *            name + role, direct phone, founding year and any name mailbox
+ *            the site publishes (covers every row Pass A used to).
+ *   Pass C — rows that still have no email (incl. ones whose info@/owner@
+ *            was purged): hunt again for a real name mailbox.
+ *   Pass B — rows where every crawl came back empty (dead DNS, bot wall,
+ *            timeout): one forced retry to catch transient failures.
  *
  * Usage:
- *   npx tsx script/backfill-contacts.ts            # all passes
- *   npx tsx script/backfill-contacts.ts --pass a   # one pass only (a|b|c)
+ *   npx tsx script/backfill-contacts.ts            # all passes (D → C → B)
+ *   npx tsx script/backfill-contacts.ts --pass d   # one pass only (d|c|b)
  *   npx tsx script/backfill-contacts.ts --batches 3
  */
 
 const BASE_URL = process.env.LEADFINDER_URL ?? "http://localhost:5000";
 const USER_ID = process.env.LEADFINDER_USER_ID ?? "1";
-const BATCH_SIZE = Math.min(2000, Math.max(10, parseInt(process.env.BACKFILL_BATCH ?? "250", 10) || 250));
+const BATCH_SIZE = Math.min(2000, Math.max(10, parseInt(process.env.BACKFILL_BATCH ?? "150", 10) || 150));
 
 interface EnrichResponse {
   processed: number;
@@ -44,13 +43,25 @@ const maxBatches = (() => {
 })();
 
 async function call(body: Record<string, unknown>): Promise<EnrichResponse> {
-  const res = await fetch(`${BASE_URL}/api/leads/contact-enrich`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-user-id": USER_ID },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`contact-enrich ${res.status}: ${await res.text()}`);
-  return (await res.json()) as EnrichResponse;
+  // Retried 3×: a single slow batch can exceed the client's 300s header
+  // timeout, and transient network drops must not abort a multi-hour pass.
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(`${BASE_URL}/api/leads/contact-enrich`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-user-id": USER_ID },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(`contact-enrich ${res.status}: ${await res.text()}`);
+      return (await res.json()) as EnrichResponse;
+    } catch (error) {
+      lastError = error as Error;
+      console.error(`[backfill] attempt ${attempt}/3 failed — ${lastError.message}`);
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 5_000));
+    }
+  }
+  throw lastError;
 }
 
 async function fetchStats(): Promise<Record<string, number>> {
@@ -124,16 +135,18 @@ async function main(): Promise<void> {
   console.log(`[backfill] target ${BASE_URL} user=${USER_ID}`);
   console.log(`[backfill] before: ${fmtStats(await fetchStats())}`);
 
+  // Pass order: D (name sweep — one crawl fills name+phone+founding+email
+  // and covers every row Pass A used to), then C (email leftovers), then B
+  // (rows every crawl came back empty on).
   if (onlyPass !== "b" && onlyPass !== "c") {
-    await runPass({ label: "A (not yet enriched)", body: {} });
+    await runPass({ label: "D (name sweep)", body: { missing: "contactName", force: true } });
   }
-  if (onlyPass !== "a" && onlyPass !== "c") {
+  if (onlyPass !== "b" && onlyPass !== "d") {
+    await runPass({ label: "C (email leftovers)", body: { missing: "email", force: true } });
+  }
+  if (onlyPass !== "d" && onlyPass !== "c") {
     // Rows the first crawl came back empty on — one forced retry each.
     await runPass({ label: "B (empty retry)", body: { missing: "empty", force: true } });
-  }
-  if (onlyPass !== "a" && onlyPass !== "b") {
-    // Emailless rows (incl. purged info@…) — re-hunt for a personal address.
-    await runPass({ label: "C (email re-hunt)", body: { missing: "email", force: true } });
   }
 
   console.log(`[backfill] after:  ${fmtStats(await fetchStats())}`);

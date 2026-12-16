@@ -386,7 +386,7 @@ router.post("/api/leads/email-sweep", async (req: Request, res: Response) => {
   const batchSize = Math.min(5000, Math.max(50, parseInt(String(req.body?.batchSize ?? 400), 10) || 400));
 
   const missing = await db
-    .select({ id: leads.id, website: leads.website })
+    .select({ id: leads.id, website: leads.website, genericEmail: leads.genericEmail })
     .from(leads)
     .where(and(
       eq(leads.userId, userId),
@@ -408,6 +408,18 @@ router.post("/api/leads/email-sweep", async (req: Request, res: Response) => {
       limit(async () => {
         const hit = await findEmailForBusinessDetailed(l.website ?? "", { aggressive: true }).catch(() => null);
         if (!hit) return;
+        // owner@/info@ are never stored — park them for reference instead.
+        const hitType = classifyEmailType(hit.email);
+        if (hitType === "department" || hitType === "role") {
+          if (!l.genericEmail) {
+            await db
+              .update(leads)
+              .set({ genericEmail: hit.email })
+              .where(eq(leads.id, l.id))
+              .catch(() => {});
+          }
+          return;
+        }
         const mx = await hasMXRecord(hit.email).catch(() => false);
         found++;
         if (hit.source === "pattern_guess") guessed++;
@@ -495,11 +507,12 @@ router.post("/api/leads/email-upgrade", async (req: Request, res: Response) => {
   res.json({ processed: rows.length, upgraded });
 });
 
-// ── Purge department inboxes (info@ / support@ / …) ──────────────────────────
-// Moves every lead's department-typed address into `generic_email` and clears
-// the main email, so those rows become re-huntable for a real personal address
-// without losing what the site published. Idempotent and cursor-driven: call
-// with an `afterId` cursor and loop until processed === 0.
+// ── Purge non-person mailboxes (info@ / support@ / owner@ / …) ───────────────
+// Moves every lead's department-typed OR role-typed address into
+// `generic_email` and clears the main email, so those rows become re-huntable
+// for a real name mailbox (james@ / james.smith@) without losing what the site
+// published. Idempotent and cursor-driven: call with an `afterId` cursor and
+// loop until processed === 0.
 router.post("/api/leads/purge-generic-emails", async (req: Request, res: Response) => {
   const userId = requireUser(req, res);
   if (!userId) return;
@@ -532,8 +545,10 @@ router.post("/api/leads/purge-generic-emails", async (req: Request, res: Respons
       limit(async () => {
         scanned++;
         // Rows enriched before email_type existed are classified on the fly.
+        // Both non-person classes go: department inboxes AND role boxes
+        // (owner@/manager@) — only a real name stays in Email.
         const type = row.emailType ?? (row.email ? classifyEmailType(row.email) : null);
-        if (type !== "department" || !row.email) return;
+        if ((type !== "department" && type !== "role") || !row.email) return;
         purged++;
         await db
           .update(leads)
@@ -583,7 +598,7 @@ router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => 
     contactName: isNull(leads.contactName),
     contactPhone: isNull(leads.contactPhone),
     businessStarted: isNull(leads.businessStarted),
-    email: isNull(leads.email),
+    email: or(isNull(leads.email), eq(leads.email, ""))!,
     empty: and(
       isNull(leads.contactName),
       isNull(leads.contactPhone),
@@ -671,15 +686,14 @@ router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => 
           }
           if (enrichment.genericEmail) updates.genericEmail = enrichment.genericEmail;
 
-          // Replace an existing address only for a real step up: a personal
-          // mailbox beats anything, a role mailbox (owner@) beats a department
-          // inbox — never the other way around.
+          // Only a real person's mailbox is ever written: the enricher has
+          // already stripped department AND role boxes into generic_email, so
+          // this just requires the personal type and a strictly better score.
           const shouldSetEmail =
             !lead.email ||
             (enrichment.email !== null &&
               enrichment.email !== lead.email &&
-              (enrichment.emailType === "personal" ||
-                (enrichment.emailType === "role" && currentType !== "personal")) &&
+              enrichment.emailType === "personal" &&
               scoreEmail(enrichment.email) > scoreEmail(lead.email));
 
           if (shouldSetEmail && enrichment.email) {
@@ -921,7 +935,7 @@ function buildCSV(rows: LeadRow[]): string {
     "Role / Title", "Firm / Company", "Investor Type",
     "Accepts Global Founders", "Stages", "Sectors", "Check Size", "Fund Size",
     "City", "Country", "Address", "Phone",
-    "Email", "Archived Dept Email", "Email Source", "Email Status", "Email Verified",
+    "Email", "Archived Non-Person Email", "Email Source", "Email Status", "Email Verified",
     "Has Pitch Form", "Pitch Form URL",
     "Website", "LinkedIn URL", "Twitter URL", "Crunchbase URL", "AngelList URL",
     "Profile / Maps URL", "Bio / Notes", "Rating", "Reviews",
