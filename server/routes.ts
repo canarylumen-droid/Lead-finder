@@ -676,6 +676,74 @@ router.post("/api/leads/delete-no-email", async (req: Request, res: Response) =>
   });
 });
 
+// ── SMTP-verify every stored email (can the mailbox actually receive?) ────────
+// Connects to the domain's MX server and asks it (RCPT TO) whether THIS
+// mailbox accepts mail:
+//   smtp_verified — the MX confirmed the exact mailbox
+//   catch_all     — the domain accepts everything (deliverable, not personal)
+//   invalid       — rejected, or the domain has no MX at all
+//   mx_verified   — port 25 unreachable, only the MX record confirmed
+// Writes emailVerified/emailStatus per lead. Cursor-driven: loop until
+// processed === 0.
+router.post("/api/leads/verify-emails", async (req: Request, res: Response) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+
+  const batchSize = Math.min(5000, Math.max(50, parseInt(String(req.body?.batchSize ?? 400), 10) || 400));
+  const hasCursor = req.body?.afterId !== undefined && req.body?.afterId !== null;
+  const afterIdRaw = parseInt(String(req.body?.afterId ?? "0"), 10);
+  const afterId = Number.isFinite(afterIdRaw) && afterIdRaw > 0 ? afterIdRaw : 0;
+
+  const conds = [
+    eq(leads.userId, userId),
+    isNotNull(leads.email),
+    ne(leads.email, ""),
+  ];
+  if (hasCursor) conds.push(gt(leads.id, afterId));
+
+  const rows = await db
+    .select({ id: leads.id, email: leads.email })
+    .from(leads)
+    .where(and(...conds))
+    .orderBy(asc(leads.id))
+    .limit(batchSize);
+
+  const limit = pLimit(15);
+  let smtpVerified = 0;
+  let catchAll = 0;
+  let invalid = 0;
+  let unreachable = 0;
+
+  await Promise.all(
+    rows.map((row) =>
+      limit(async () => {
+        if (!row.email) return;
+        const r = await verifyEmailAddress(row.email, { smtpCheck: true }).catch(() => null);
+        if (!r) return;
+        if (r.status === "smtp_verified") smtpVerified++;
+        else if (r.status === "catch_all") catchAll++;
+        else if (r.status === "invalid") invalid++;
+        else unreachable++;
+
+        await db
+          .update(leads)
+          .set({ emailVerified: r.valid ? 1 : 0, emailStatus: r.status })
+          .where(eq(leads.id, row.id))
+          .catch(() => {});
+      }),
+    ),
+  );
+
+  res.json({
+    processed: rows.length,
+    smtpVerified,
+    catchAll,
+    invalid,
+    unreachable,
+    lastId: rows.length > 0 ? rows[rows.length - 1].id : afterId,
+  });
+});
+
 // ── Derive contact names from stored name mailboxes ─────────────────────────
 // The Email column only ever holds a person-name mailbox (james@ /
 // james.smith@), so every stored address that lacks a Contact Person can yield
