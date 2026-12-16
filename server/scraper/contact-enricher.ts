@@ -483,8 +483,11 @@ function pickBestEmail(
   // personal > role > generic > department, then by score within the tier:
   // sales.team@ (looks like first.last, scores 100) must never outrank a
   // real named mailbox or displace john@ when it is the only human address.
+  // Role boxes are excluded outright — owner@/manager@ never become a lead's
+  // email, so the site's info@ (or a name guess) is what gets returned.
   let best: { email: string; score: number; rank: number } | null = null;
   for (const email of pool) {
+    if (classifyEmailType(email) === "role") continue;
     const rank = emailTypeRank(email, personArg);
     const score = scoreEmail(email) + emailNameBonus(email, people);
     if (!best || rank > best.rank || (rank === best.rank && score > best.score)) {
@@ -559,12 +562,15 @@ export async function enrichBusinessContact(
       const personArg = people[0]
         ? { first: people[0].firstName, last: people[0].lastName }
         : null;
+      // Never accept a role box from the probe either (owner@/manager@).
+      const fallbackIsRole = classifyEmailType(fallback.email) === "role";
       const fallbackRank = emailTypeRank(fallback.email, personArg);
       const bestRank = bestEmail ? emailTypeRank(bestEmail.email, personArg) : -1;
       if (
-        !bestEmail ||
-        fallbackRank > bestRank ||
-        (fallbackRank === bestRank && fallbackScore > bestEmail.score)
+        !fallbackIsRole &&
+        (!bestEmail ||
+          fallbackRank > bestRank ||
+          (fallbackRank === bestRank && fallbackScore > bestEmail.score))
       ) {
         bestEmail = { email: fallback.email, score: fallbackScore };
         emailSource = fallback.source;

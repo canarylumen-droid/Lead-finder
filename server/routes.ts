@@ -12,7 +12,7 @@ import { enrichBusinessContact } from "./scraper/contact-enricher.js";
 import pLimit from "p-limit";
 import { db } from "./db.js";
 import { leads, scrapeSessions } from "../shared/schema.js";
-import { eq, and, desc, or, ilike, sql, isNotNull, isNull, ne, gt, asc } from "drizzle-orm";
+import { eq, and, desc, or, ilike, sql, isNotNull, isNull, ne, gt, asc, inArray } from "drizzle-orm";
 import { z } from "zod";
 import os from "os";
 
@@ -409,10 +409,11 @@ router.post("/api/leads/email-sweep", async (req: Request, res: Response) => {
         const hit = await findEmailForBusinessDetailed(l.website ?? "", { aggressive: true }).catch(() => null);
         if (!hit) return;
         // Keep rule: a personal name mailbox, or any address from the lead's
-        // own site domain (their published info@/office@). Off-site junk is
-        // dropped instead of stored.
+        // own site domain (their published info@/office@). Role boxes
+        // (owner@/manager@) and off-site junk are never stored.
         const hitType = classifyEmailType(hit.email);
         const siteDomain = siteDomainOf(l.website);
+        if (hitType === "role") return;
         if (hitType !== "personal" && !isRelatedDomain(emailDomainOf(hit.email), siteDomain)) {
           return;
         }
@@ -482,6 +483,7 @@ router.post("/api/leads/email-upgrade", async (req: Request, res: Response) => {
         if (!l.email || !l.website) return;
         const hit = await findEmailForBusinessDetailed(l.website, { aggressive: true }).catch(() => null);
         if (!hit || hit.email === l.email) return;
+        if (classifyEmailType(hit.email) === "role") return; // never introduce owner@
         if (scoreEmail(hit.email) <= scoreEmail(l.email)) return; // only upgrade
         const mx = await hasMXRecord(hit.email).catch(() => false);
         upgraded++;
@@ -563,9 +565,12 @@ router.post("/api/leads/restore-generic-emails", async (req: Request, res: Respo
       limit(async () => {
         scanned++;
         const siteDomain = siteDomainOf(row.website);
-        const survives = (addr: string): boolean =>
-          classifyEmailType(addr) === "personal" ||
-          isRelatedDomain(emailDomainOf(addr), siteDomain);
+        const survives = (addr: string): boolean => {
+          const type = classifyEmailType(addr);
+          if (type === "personal") return true;
+          if (type === "role") return false; // owner@/manager@ never survive
+          return isRelatedDomain(emailDomainOf(addr), siteDomain);
+        };
 
         const emailLives = !!row.email && survives(row.email);
         const archiveLives = !!row.genericEmail && survives(row.genericEmail);
@@ -623,6 +628,50 @@ router.post("/api/leads/restore-generic-emails", async (req: Request, res: Respo
     restored,
     promoted,
     removed,
+    lastId: rows.length > 0 ? rows[rows.length - 1].id : afterId,
+  });
+});
+
+// ── Delete every lead that has no email ──────────────────────────────────────
+// Final cleanup after the keep rule: a lead either has a usable address
+// (personal name mailbox or its own site's) or it is not worth exporting.
+// Cursor-driven and idempotent: loop until processed === 0.
+router.post("/api/leads/delete-no-email", async (req: Request, res: Response) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+
+  const batchSize = Math.min(5000, Math.max(50, parseInt(String(req.body?.batchSize ?? 1000), 10) || 1000));
+  const hasCursor = req.body?.afterId !== undefined && req.body?.afterId !== null;
+  const afterIdRaw = parseInt(String(req.body?.afterId ?? "0"), 10);
+  const afterId = Number.isFinite(afterIdRaw) && afterIdRaw > 0 ? afterIdRaw : 0;
+
+  const conds = [
+    eq(leads.userId, userId),
+    or(isNull(leads.email), eq(leads.email, "")),
+  ];
+  if (hasCursor) conds.push(gt(leads.id, afterId));
+
+  const rows = await db
+    .select({ id: leads.id })
+    .from(leads)
+    .where(and(...conds))
+    .orderBy(asc(leads.id))
+    .limit(batchSize);
+
+  const ids = rows.map((r) => r.id);
+  let deleted = 0;
+  if (ids.length > 0) {
+    await db
+      .delete(leads)
+      .where(inArray(leads.id, ids))
+      .returning({ id: leads.id })
+      .then((out) => { deleted = out.length; })
+      .catch(() => {});
+  }
+
+  res.json({
+    processed: rows.length,
+    deleted,
     lastId: rows.length > 0 ? rows[rows.length - 1].id : afterId,
   });
 });
@@ -791,20 +840,27 @@ router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => 
 
           // The site's own email is kept — corporate inboxes included — but a
           // person-name mailbox always wins. Replacement only happens on a
-          // strict upgrade (personal > role > generic > department, ties broken
-          // by score); a displaced corporate address moves to generic_email so
-          // nothing the site published is ever lost.
+          // strict upgrade (ties broken by score); a displaced site address
+          // moves to generic_email so nothing the site published is lost.
+          // Role boxes (owner@/manager@) rank below "nothing": they are never
+          // stored and any stored one is displaced on sight.
           if (enrichment.email) {
-            const newRank = emailTypeRank(enrichment.email);
-            const oldRank = lead.email ? emailTypeRank(lead.email) : -1;
+            const rankOf = (addr: string | null): number => {
+              if (!addr) return -1;
+              return classifyEmailType(addr) === "role" ? -1 : emailTypeRank(addr);
+            };
+            const newRank = rankOf(enrichment.email);
+            const oldRank = rankOf(lead.email);
             const better =
-              !lead.email ||
+              newRank >= 0 &&
               enrichment.email !== lead.email &&
-                (newRank > oldRank ||
-                  (newRank === oldRank && scoreEmail(enrichment.email) > scoreEmail(lead.email)));
+              (newRank > oldRank ||
+                (newRank === oldRank &&
+                  !!lead.email &&
+                  scoreEmail(enrichment.email) > scoreEmail(lead.email)));
 
             if (better) {
-              if (lead.email && oldRank < 3 && !lead.genericEmail) {
+              if (lead.email && oldRank >= 0 && oldRank < 3 && !lead.genericEmail) {
                 updates.genericEmail = lead.email;
               }
               const mx = await hasMXRecord(enrichment.email).catch(() => false);

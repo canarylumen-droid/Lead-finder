@@ -92,9 +92,15 @@ async function main(): Promise<void> {
 
     const type = classifyEmailType(email);
     const isPersonal = type === "personal";
+    const isRole = type === "role";
     const isSite = isRelatedDomain(domainOf(email), siteDomainOf(website));
 
-    if (isPersonal) {
+    if (isRole) {
+      violations++;
+      if (samples.length < 10) {
+        samples.push(`${email}  [role — owner@/manager@] — lead: ${r[cLead]}`);
+      }
+    } else if (isPersonal) {
       personal++;
       if (contact) namedWithPersonal++;
     } else if (isSite) {
