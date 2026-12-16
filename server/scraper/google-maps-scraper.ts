@@ -160,9 +160,9 @@ async function saveLead(
         if (enrichment.contactPhone)  updates.contactPhone  = enrichment.contactPhone;
         if (enrichment.businessStarted) updates.businessStarted = enrichment.businessStarted;
         if (enrichment.yearsInBusiness !== null) updates.yearsInBusiness = enrichment.yearsInBusiness;
-        // info@/support@ found on the site → archive, never store as the email.
-        if (enrichment.genericEmail) updates.genericEmail = enrichment.genericEmail;
-
+        // info@/support@ found on the site → stored as-is (corporate inboxes
+        // are kept when the site publishes no personal one; the rank-based
+        // upgrade in routes.ts later swaps in a name mailbox if one appears).
         if (enrichment.email) {
           const mx = await withTimeout(hasMXRecord(enrichment.email), 4_000, false);
           updates.email         = enrichment.email;

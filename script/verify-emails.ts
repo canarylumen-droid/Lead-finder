@@ -1,13 +1,17 @@
 /**
- * Quality audit for stored emails: proves the Email column only ever contains
- * a real person's name (james@ / james.smith@) — no department inbox (info@,
- * sales.team@) and no role box (owner@, manager@) — and reports how many
- * purged non-person addresses have already been replaced by a name mailbox.
+ * Quality audit for stored emails under the KEEP RULE:
+ *   an address in Email survives only if it is a real person's name mailbox
+ *   (james@ / james.smith@) OR it belongs to the lead's own website domain
+ *   (the info@/office@ printed on their site). Everything else — directory
+ *   addresses, off-domain generic boxes — must be gone.
+ *
+ * Reports the split (personal vs site-corporate), fails on any violation,
+ * and shows how many archived addresses were restored.
  *
  * Usage: npx tsx script/verify-emails.ts
  */
 
-import { classifyEmailType, isGenericEmail } from "../server/scraper/email-finder.js";
+import { classifyEmailType, isRelatedDomain } from "../server/scraper/email-finder.js";
 
 const BASE_URL = process.env.LEADFINDER_URL ?? "http://localhost:5000";
 const USER_ID = process.env.LEADFINDER_USER_ID ?? "1";
@@ -34,6 +38,19 @@ function parseCSV(text: string): string[][] {
   return rows;
 }
 
+function domainOf(addr: string): string | null {
+  return addr.split("@")[1]?.toLowerCase() ?? null;
+}
+
+function siteDomainOf(website: string): string | null {
+  if (!website) return null;
+  try {
+    return new URL(website.includes("://") ? website : `https://${website}`).hostname;
+  } catch {
+    return null;
+  }
+}
+
 async function main(): Promise<void> {
   const res = await fetch(`${BASE_URL}/api/leads/export`, { headers: { "x-user-id": USER_ID } });
   if (!res.ok) throw new Error(`export ${res.status}`);
@@ -46,78 +63,66 @@ async function main(): Promise<void> {
   };
   const cEmail = col("Email");
   const cArchived = col("Archived Non-Person Email");
-  const cType = col("Email Type");
+  const cWebsite = col("Website");
   const cName = col("Contact Person");
   const cLead = col("Name");
 
   let withEmail = 0;
-  let fullName = 0;      // james.smith@ / john.paul.smith@
-  let firstName = 0;     // james@
-  let role = 0;          // owner@ — violation
-  let department = 0;    // info@ — violation
-  let generic = 0;       // odd unknown shapes — warning only
-  let replaced = 0;      // archived non-person AND a live name mailbox
-  let awaiting = 0;      // archived, still no name mailbox
+  let personal = 0;     // james.smith@ / james@
+  let siteCorporate =   // info@theirsite.com — allowed, from their site
+    0;
+  let violations = 0;
+  let archivedKept = 0; // archive still holds an address (second site mailbox)
+  let noEmail = 0;
   let namedWithPersonal = 0;
-  const violations: string[] = [];
-  const replacedSamples: string[] = [];
+  const samples: string[] = [];
 
   for (const r of rows.slice(1)) {
     const email = (r[cEmail] ?? "").trim();
     const archived = (r[cArchived] ?? "").trim();
+    const website = (r[cWebsite] ?? "").trim();
     const contact = (r[cName] ?? "").trim();
 
+    if (archived) archivedKept++;
     if (!email) {
-      if (archived) awaiting++;
+      noEmail++;
       continue;
     }
     withEmail++;
 
-    const type = r[cType]?.trim() || classifyEmailType(email);
-    const local = email.split("@")[0] ?? "";
-    const isFullName = /^[a-z]+([._-][a-z]+)+$/i.test(local);
-    const isFirstName = /^[a-z][a-z0-9_]{1,63}$/i.test(local) && !isFullName;
+    const type = classifyEmailType(email);
+    const isPersonal = type === "personal";
+    const isSite = isRelatedDomain(domainOf(email), siteDomainOf(website));
 
-    if (type === "role" || isGenericEmail(email)) {
-      if (type === "role") role++;
-      else department++; // isGenericEmail covers info@/sales.team@/…
-      if (violations.length < 10) violations.push(`${email}  [${type}] — lead: ${r[cLead]}`);
-    } else if (type === "generic") {
-      generic++;
-      if (violations.length < 10) violations.push(`${email}  [generic-shape] — lead: ${r[cLead]}`);
-    } else if (isFullName) fullName++;
-    else if (isFirstName) firstName++;
-
-    if (archived) {
-      replaced++;
-      if (replacedSamples.length < 8) {
-        replacedSamples.push(`${archived} → ${email}${contact ? `  (contact: ${contact})` : ""}  — ${r[cLead]}`);
+    if (isPersonal) {
+      personal++;
+      if (contact) namedWithPersonal++;
+    } else if (isSite) {
+      siteCorporate++;
+    } else {
+      violations++;
+      if (samples.length < 10) {
+        samples.push(`${email}  [${type}] — lead: ${r[cLead]} (site: ${website || "none"})`);
       }
     }
-    if (contact && (type === "personal" || isFullName || isFirstName)) namedWithPersonal++;
   }
 
   const total = rows.length - 1;
-  const bad = role + department;
   console.log(`\n=== email quality audit (${total} leads) ===`);
   console.log(`with email:                  ${withEmail}`);
-  console.log(`  full name  james.smith@    ${fullName}`);
-  console.log(`  first name james@          ${firstName}`);
-  console.log(`  role box    owner@         ${role}`);
-  console.log(`  department  info@          ${department}`);
-  console.log(`  odd shape   (warning)      ${generic}`);
-  console.log(`\nNON-PERSON EMAILS STORED (must be 0): ${bad}`);
-  for (const s of violations) console.log(`   ✗ ${s}`);
-  console.log(`\nnon-person replaced by a name: ${replaced}`);
-  for (const s of replacedSamples) console.log(`   ✓ ${s}`);
-  console.log(`archived, awaiting a name:     ${awaiting}`);
-  console.log(`name email + contact person:   ${namedWithPersonal}`);
+  console.log(`  personal name mailbox      ${personal}`);
+  console.log(`  from their own site        ${siteCorporate}`);
+  console.log(`  no email                   ${noEmail}`);
+  console.log(`archived (extra site addr):  ${archivedKept}`);
+  console.log(`personal email + contact:    ${namedWithPersonal}`);
+  console.log(`\nKEEP-RULE VIOLATIONS (must be 0): ${violations}`);
+  for (const s of samples) console.log(`   ✗ ${s}`);
 
-  if (bad > 0) {
-    console.error("\nAUDIT FAILED — role/department mailboxes still stored as Email");
+  if (violations > 0) {
+    console.error("\nAUDIT FAILED — off-site non-person emails still stored");
     process.exit(1);
   }
-  console.log("\nAUDIT PASSED — Email only contains person-name mailboxes");
+  console.log("\nAUDIT PASSED — every stored email is a person or from their own site");
 }
 
 main().catch((err) => { console.error(err); process.exit(1); });

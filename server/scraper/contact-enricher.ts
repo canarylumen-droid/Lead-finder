@@ -30,19 +30,15 @@ import {
  *  - a direct / mobile phone published on the site
  *  - founding year and years in business ("Est. 1998", "serving since 1998",
  *    "25+ years of experience", schema.org foundingDate)
- *  - the most personal email available (named mailbox first, role addresses
- *    next; department inboxes like info@ are never stored — they are returned
- *    separately as `genericEmail` for archival)
+ *  - the best email the site publishes: a named mailbox (james.smith@) always
+ *    outranks a role box (owner@), which outranks a department inbox (info@) —
+ *    but a corporate address IS kept when the site has no personal one, so a
+ *    lead never ends up with no email just because only info@ was published
  */
 export interface BusinessContactEnrichment {
   email: string | null;
   emailSource: "website_scraped" | "pattern_guess" | null;
   emailType: EmailType | null;
-  /**
-   * Non-person inbox found on the site (info@/support@… or owner@/manager@…)
-   * — parked here for reference, never the main email.
-   */
-  genericEmail: string | null;
   contactName: string | null;
   contactRole: string | null;
   contactPhone: string | null;
@@ -576,19 +572,8 @@ export async function enrichBusinessContact(
     }
   }
 
-  let email = bestEmail?.email ?? null;
-  let emailType = email ? classifyEmailForPeople(email, people) : null;
-
-  // Department AND role inboxes are never stored as a lead's email: park the
-  // address (info@… or owner@…) in genericEmail so nothing is lost, and leave
-  // `email` empty so the row keeps being re-hunted for a real name mailbox.
-  let genericEmail: string | null = null;
-  if (email && (emailType === "department" || emailType === "role")) {
-    genericEmail = email;
-    email = null;
-    emailType = null;
-    emailSource = null;
-  }
+  const email = bestEmail?.email ?? null;
+  const emailType = email ? classifyEmailForPeople(email, people) : null;
 
   // A named mailbox often IS the owner: derive "John Smith" from
   // john.smith@… (or "James" from james@) when the page printed no person.
@@ -597,13 +582,12 @@ export async function enrichBusinessContact(
     contactName = nameFromEmail(email) ?? firstFromEmail(email);
   }
 
-  if (!contactName && !contactPhone && !age.started && !email && !genericEmail) return null;
+  if (!contactName && !contactPhone && !age.started && !email) return null;
 
   return {
     email,
     emailSource,
     emailType,
-    genericEmail,
     contactName,
     contactRole: bestPerson?.role ?? null,
     contactPhone,

@@ -7,7 +7,7 @@ import { launchSessionSchema, type SourceType } from "../shared/schema.js";
 import { dispatchScrapeSession, cancelledSessions, pausedSessions, clearInMemoryLeadState } from "./scraper/index.js";
 import { fetchNfxInvestorLists } from "./scraper/nfx-signal-scraper.js";
 import { isAiConfigured } from "./scraper/ai-enricher.js";
-import { verifyEmailAddress, findEmailForBusinessDetailed, hasMXRecord, scoreEmail, classifyEmailType } from "./scraper/email-finder.js";
+import { verifyEmailAddress, findEmailForBusinessDetailed, hasMXRecord, scoreEmail, classifyEmailType, emailTypeRank, isRelatedDomain, nameFromEmail, firstFromEmail } from "./scraper/email-finder.js";
 import { enrichBusinessContact } from "./scraper/contact-enricher.js";
 import pLimit from "p-limit";
 import { db } from "./db.js";
@@ -408,16 +408,12 @@ router.post("/api/leads/email-sweep", async (req: Request, res: Response) => {
       limit(async () => {
         const hit = await findEmailForBusinessDetailed(l.website ?? "", { aggressive: true }).catch(() => null);
         if (!hit) return;
-        // owner@/info@ are never stored — park them for reference instead.
+        // Keep rule: a personal name mailbox, or any address from the lead's
+        // own site domain (their published info@/office@). Off-site junk is
+        // dropped instead of stored.
         const hitType = classifyEmailType(hit.email);
-        if (hitType === "department" || hitType === "role") {
-          if (!l.genericEmail) {
-            await db
-              .update(leads)
-              .set({ genericEmail: hit.email })
-              .where(eq(leads.id, l.id))
-              .catch(() => {});
-          }
+        const siteDomain = siteDomainOf(l.website);
+        if (hitType !== "personal" && !isRelatedDomain(emailDomainOf(hit.email), siteDomain)) {
           return;
         }
         const mx = await hasMXRecord(hit.email).catch(() => false);
@@ -507,13 +503,28 @@ router.post("/api/leads/email-upgrade", async (req: Request, res: Response) => {
   res.json({ processed: rows.length, upgraded });
 });
 
-// ── Purge non-person mailboxes (info@ / support@ / owner@ / …) ───────────────
-// Moves every lead's department-typed OR role-typed address into
-// `generic_email` and clears the main email, so those rows become re-huntable
-// for a real name mailbox (james@ / james.smith@) without losing what the site
-// published. Idempotent and cursor-driven: call with an `afterId` cursor and
-// loop until processed === 0.
-router.post("/api/leads/purge-generic-emails", async (req: Request, res: Response) => {
+// ── Restore archived site emails + drop off-site junk ────────────────────────
+// Keep rule for the Email column: an address survives only when it is a real
+// person's name mailbox (james@ / james.smith@) OR it belongs to the lead's
+// own website domain (info@theirsite.com — the email printed on their site).
+// Everything else — directory addresses, off-domain generic boxes — is
+// removed. When the current email fails the rule the archived copy in
+// generic_email is promoted back; when both survive, the better one leads
+// and the other stays archived. Cursor-driven: loop until processed === 0.
+function emailDomainOf(email: string): string | null {
+  return email.split("@")[1]?.toLowerCase() ?? null;
+}
+
+function siteDomainOf(website: string | null): string | null {
+  if (!website) return null;
+  try {
+    return new URL(website.includes("://") ? website : `https://${website}`).hostname;
+  } catch {
+    return null;
+  }
+}
+
+router.post("/api/leads/restore-generic-emails", async (req: Request, res: Response) => {
   const userId = requireUser(req, res);
   if (!userId) return;
 
@@ -524,6 +535,116 @@ router.post("/api/leads/purge-generic-emails", async (req: Request, res: Respons
 
   const conds = [
     eq(leads.userId, userId),
+    or(isNotNull(leads.email), isNotNull(leads.genericEmail)),
+  ];
+  if (hasCursor) conds.push(gt(leads.id, afterId));
+
+  const rows = await db
+    .select({
+      id: leads.id,
+      website: leads.website,
+      email: leads.email,
+      emailType: leads.emailType,
+      genericEmail: leads.genericEmail,
+    })
+    .from(leads)
+    .where(and(...conds))
+    .orderBy(asc(leads.id))
+    .limit(batchSize);
+
+  const limit = pLimit(20);
+  let scanned = 0;
+  let restored = 0;
+  let promoted = 0;
+  let removed = 0;
+
+  await Promise.all(
+    rows.map((row) =>
+      limit(async () => {
+        scanned++;
+        const siteDomain = siteDomainOf(row.website);
+        const survives = (addr: string): boolean =>
+          classifyEmailType(addr) === "personal" ||
+          isRelatedDomain(emailDomainOf(addr), siteDomain);
+
+        const emailLives = !!row.email && survives(row.email);
+        const archiveLives = !!row.genericEmail && survives(row.genericEmail);
+
+        const updates: Record<string, unknown> = {};
+
+        if (emailLives && (!archiveLives || emailTypeRank(row.email!) >= emailTypeRank(row.genericEmail!))) {
+          // Current email survives and outranks (or ties with) the archive.
+          if (row.genericEmail && !archiveLives) {
+            updates.genericEmail = null; // off-site junk in the archive — drop it
+            removed++;
+          }
+        } else if (archiveLives) {
+          // The archived site/personal address leads now — promote it.
+          const promoted_email = row.genericEmail!;
+          const mx = await hasMXRecord(promoted_email).catch(() => false);
+          updates.email = promoted_email;
+          updates.emailType = classifyEmailType(promoted_email);
+          updates.emailVerified = mx ? 1 : 0;
+          updates.emailStatus = mx ? "mx_verified" : "unverified";
+          updates.emailSource = "website_scraped";
+          // A surviving old email moves into the archive; a failing one is dropped.
+          updates.genericEmail = emailLives ? row.email : null;
+          promoted++;
+          if (!emailLives && row.email) removed++;
+        } else {
+          // Nothing survives the keep rule — clear both columns.
+          if (row.email) {
+            updates.email = null;
+            updates.emailType = null;
+            updates.emailVerified = 0;
+            updates.emailStatus = null;
+            removed++;
+          }
+          if (row.genericEmail) {
+            updates.genericEmail = null;
+            removed++;
+          }
+        }
+
+        if (Object.keys(updates).length > 0) {
+          if (updates.email && updates.email !== row.email) restored++;
+          await db
+            .update(leads)
+            .set(updates)
+            .where(eq(leads.id, row.id))
+            .catch(() => {});
+        }
+      }),
+    ),
+  );
+
+  res.json({
+    processed: scanned,
+    restored,
+    promoted,
+    removed,
+    lastId: rows.length > 0 ? rows[rows.length - 1].id : afterId,
+  });
+});
+
+// ── Derive contact names from stored name mailboxes ─────────────────────────
+// The Email column only ever holds a person-name mailbox (james@ /
+// james.smith@), so every stored address that lacks a Contact Person can yield
+// one without crawling anything: john.smith@ → "John Smith", james@ → "James".
+// Closes the gap between "emails found" and "people named". Cursor-driven and
+// idempotent: loop until processed === 0.
+router.post("/api/leads/names-from-emails", async (req: Request, res: Response) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+
+  const batchSize = Math.min(5000, Math.max(50, parseInt(String(req.body?.batchSize ?? 1000), 10) || 1000));
+  const hasCursor = req.body?.afterId !== undefined && req.body?.afterId !== null;
+  const afterIdRaw = parseInt(String(req.body?.afterId ?? "0"), 10);
+  const afterId = Number.isFinite(afterIdRaw) && afterIdRaw > 0 ? afterIdRaw : 0;
+
+  const conds = [
+    eq(leads.userId, userId),
+    or(isNull(leads.contactName), eq(leads.contactName, "")),
     isNotNull(leads.email),
     ne(leads.email, ""),
   ];
@@ -536,38 +657,31 @@ router.post("/api/leads/purge-generic-emails", async (req: Request, res: Respons
     .orderBy(asc(leads.id))
     .limit(batchSize);
 
-  const limit = pLimit(20);
   let scanned = 0;
-  let purged = 0;
+  let named = 0;
 
-  await Promise.all(
-    rows.map((row) =>
-      limit(async () => {
-        scanned++;
-        // Rows enriched before email_type existed are classified on the fly.
-        // Both non-person classes go: department inboxes AND role boxes
-        // (owner@/manager@) — only a real name stays in Email.
-        const type = row.emailType ?? (row.email ? classifyEmailType(row.email) : null);
-        if ((type !== "department" && type !== "role") || !row.email) return;
-        purged++;
-        await db
-          .update(leads)
-          .set({
-            genericEmail: row.email,
-            email: null,
-            emailType: null,
-            emailVerified: 0,
-            emailStatus: null,
-          })
-          .where(eq(leads.id, row.id))
-          .catch(() => {});
-      }),
-    ),
-  );
+  for (const row of rows) {
+    scanned++;
+    if (!row.email) continue;
+    // Only a personal (name-shaped) mailbox may become a person's name —
+    // dept/role/generic addresses never reached this endpoint's Email column,
+    // but classify anyway so legacy rows stay safe.
+    const type = row.emailType ?? classifyEmailType(row.email);
+    if (type !== "personal") continue;
+    const name = nameFromEmail(row.email) ?? firstFromEmail(row.email);
+    if (!name) continue;
+    const ok = await db
+      .update(leads)
+      .set({ contactName: name })
+      .where(eq(leads.id, row.id))
+      .then(() => true)
+      .catch(() => false);
+    if (ok) named++;
+  }
 
   res.json({
     processed: scanned,
-    purged,
+    named,
     lastId: rows.length > 0 ? rows[rows.length - 1].id : afterId,
   });
 });
@@ -625,6 +739,7 @@ router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => 
       phone: leads.phone,
       email: leads.email,
       emailType: leads.emailType,
+      genericEmail: leads.genericEmail,
     })
     .from(leads)
     .where(and(...conds))
@@ -674,36 +789,34 @@ router.post("/api/leads/contact-enrich", async (req: Request, res: Response) => 
             lead.emailType ??
             (lead.email ? classifyEmailType(lead.email) : null);
 
-          // Department inboxes are never stored: archive info@/support@… into
-          // generic_email and clear the row so it keeps being re-hunted for a
-          // real personal address (the crawl above may replace it right away).
-          if (lead.email && currentType === "department") {
-            updates.email = null;
-            updates.emailType = null;
-            updates.emailVerified = 0;
-            updates.emailStatus = null;
-            updates.genericEmail = lead.email;
-          }
-          if (enrichment.genericEmail) updates.genericEmail = enrichment.genericEmail;
-
-          // Only a real person's mailbox is ever written: the enricher has
-          // already stripped department AND role boxes into generic_email, so
-          // this just requires the personal type and a strictly better score.
-          const shouldSetEmail =
-            !lead.email ||
-            (enrichment.email !== null &&
+          // The site's own email is kept — corporate inboxes included — but a
+          // person-name mailbox always wins. Replacement only happens on a
+          // strict upgrade (personal > role > generic > department, ties broken
+          // by score); a displaced corporate address moves to generic_email so
+          // nothing the site published is ever lost.
+          if (enrichment.email) {
+            const newRank = emailTypeRank(enrichment.email);
+            const oldRank = lead.email ? emailTypeRank(lead.email) : -1;
+            const better =
+              !lead.email ||
               enrichment.email !== lead.email &&
-              enrichment.emailType === "personal" &&
-              scoreEmail(enrichment.email) > scoreEmail(lead.email));
+                (newRank > oldRank ||
+                  (newRank === oldRank && scoreEmail(enrichment.email) > scoreEmail(lead.email)));
 
-          if (shouldSetEmail && enrichment.email) {
-            const mx = await hasMXRecord(enrichment.email).catch(() => false);
-            updates.email = enrichment.email;
-            updates.emailVerified = mx ? 1 : 0;
-            updates.emailStatus = mx ? "mx_verified" : "unverified";
-            updates.emailSource = enrichment.emailSource;
-            updates.emailType = enrichment.emailType;
-            emails++;
+            if (better) {
+              if (lead.email && oldRank < 3 && !lead.genericEmail) {
+                updates.genericEmail = lead.email;
+              }
+              const mx = await hasMXRecord(enrichment.email).catch(() => false);
+              updates.email = enrichment.email;
+              updates.emailVerified = mx ? 1 : 0;
+              updates.emailStatus = mx ? "mx_verified" : "unverified";
+              updates.emailSource = enrichment.emailSource;
+              updates.emailType = enrichment.emailType;
+              emails++;
+            } else if (lead.email && !lead.emailType && updates.email === undefined) {
+              updates.emailType = currentType;
+            }
           } else if (lead.email && !lead.emailType && updates.email === undefined) {
             updates.emailType = currentType;
           }

@@ -12,6 +12,8 @@
  *            was purged): hunt again for a real name mailbox.
  *   Pass B — rows where every crawl came back empty (dead DNS, bot wall,
  *            timeout): one forced retry to catch transient failures.
+ *   Names  — no crawl: derive "John Smith" from every stored john.smith@
+ *            that still has no Contact Person (names ≈ emails).
  *
  * Usage:
  *   npx tsx script/backfill-contacts.ts            # all passes (D → C → B)
@@ -69,6 +71,42 @@ async function fetchStats(): Promise<Record<string, number>> {
   return (await res.json()) as Record<string, number>;
 }
 
+/**
+ * Final no-crawl step: derive "John Smith" / "James" from every stored
+ * name mailbox that still has no Contact Person. Closes the gap between
+ * emails found and people named. Cursor-driven like the crawl passes.
+ */
+async function deriveNamesFromEmails(): Promise<void> {
+  let afterId = 0;
+  let scanned = 0;
+  let named = 0;
+  let calls = 0;
+  const started = Date.now();
+
+  for (;;) {
+    const res = await fetch(`${BASE_URL}/api/leads/names-from-emails`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-user-id": USER_ID },
+      body: JSON.stringify({ batchSize: 2000, afterId }),
+    }).catch(() => null);
+    if (!res || !res.ok) {
+      console.error(`[backfill] names-from-emails call failed (${res?.status ?? "network"})`);
+      break;
+    }
+    const result = (await res.json()) as { processed: number; named: number; lastId: number };
+    calls++;
+    scanned += result.processed;
+    named += result.named;
+    afterId = result.lastId;
+    if (result.processed === 0) break;
+  }
+
+  console.log(
+    `[backfill] names-from-emails DONE in ${Math.round((Date.now() - started) / 1000)}s | ` +
+      `calls=${calls} scanned=${scanned} named=+${named}`,
+  );
+}
+
 function fmtStats(s: Record<string, number>): string {
   return (
     `leads=${s.totalLeads} emails=${s.totalEmails} names=${s.peopleNamed} ` +
@@ -97,11 +135,23 @@ async function runPass(opts: PassOptions): Promise<void> {
       break;
     }
 
-    let result: EnrichResponse;
-    try {
-      result = await call({ ...opts.body, batchSize: BATCH_SIZE, afterId });
-    } catch (error) {
-      console.error(`[backfill] pass ${opts.label}: call failed — ${(error as Error).message}`);
+    let result: EnrichResponse | null = null;
+    // A dead call (server restarting, network drop) must not abandon the pass:
+    // wait and retry the SAME cursor. Only give up after 5 consecutive
+    // failures (~2.5 min of downtime) so a real outage still terminates.
+    for (let failure = 1; failure <= 5; failure++) {
+      try {
+        result = await call({ ...opts.body, batchSize: BATCH_SIZE, afterId });
+        break;
+      } catch (error) {
+        console.error(
+          `[backfill] pass ${opts.label}: call failed (${failure}/5) — ${(error as Error).message}`,
+        );
+        if (failure < 5) await new Promise((resolve) => setTimeout(resolve, 30_000));
+      }
+    }
+    if (!result) {
+      console.error(`[backfill] pass ${opts.label}: giving up after 5 failures at cursor=${afterId}`);
       break;
     }
 
@@ -148,6 +198,10 @@ async function main(): Promise<void> {
     // Rows the first crawl came back empty on — one forced retry each.
     await runPass({ label: "B (empty retry)", body: { missing: "empty", force: true } });
   }
+
+  // Free (no crawl): every stored name mailbox that still lacks a Contact
+  // Person gets its name derived — this is what makes names ≈ emails.
+  await deriveNamesFromEmails();
 
   console.log(`[backfill] after:  ${fmtStats(await fetchStats())}`);
 }
