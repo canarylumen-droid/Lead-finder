@@ -21,23 +21,24 @@ interface Mapping {
 
 // Clearbit logos take priority — official hi-res brand logos
 const PROVIDER_LOGOS: Record<string, string> = {
-  resend:         "https://cdn.simpleicons.org/resend/ffffff",
-  brevo:          "https://cdn.simpleicons.org/brevo/0B996E",
-  mailgun:        "https://cdn.simpleicons.org/mailgun/F06B66",
-  sendgrid:       "https://cdn.simpleicons.org/twilio/F22F46",
-  postmark:       "https://logo.clearbit.com/postmarkapp.com",
-  sparkpost:      "https://logo.clearbit.com/sparkpost.com",
-  "amazon-ses":   "https://cdn.simpleicons.org/amazonwebservices/FF9900",
-  mailjet:        "https://cdn.simpleicons.org/mailjet/9585F4",
-  "elastic-email":"https://logo.clearbit.com/elasticemail.com",
-  smtp2go:        "https://logo.clearbit.com/smtp2go.com",
-  mailtrap:       "https://cdn.simpleicons.org/mailtrap/22D172",
-  cloudmailin:    "https://logo.clearbit.com/cloudmailin.com",
-  mandrill:       "https://cdn.simpleicons.org/mailchimp/FFE01B",
-  zoho:           "https://cdn.simpleicons.org/zoho/E42527",
-  "smtp-com":     "https://logo.clearbit.com/smtp.com",
+  resend:         "/logos/resend.svg",
+  brevo:          "/logos/brevo.svg",
+  mailgun:        "/logos/mailgun.svg",
+  sendgrid:       "/logos/sendgrid.svg",
+  postmark:       "/logos/postmark.svg",
+  sparkpost:      "/logos/sparkpost.svg",
+  "amazon-ses":   "/logos/amazon-ses.svg",
+  mailjet:        "/logos/mailjet.svg",
+  "elastic-email":"/logos/elastic-email.svg",
+  smtp2go:        "/logos/smtp2go.svg",
+  mailtrap:       "/logos/mailtrap.svg",
+  cloudmailin:    "/logos/cloudmailin.svg",
+  mandrill:       "/logos/mandrill.svg",
+  zoho:           "/logos/zoho.svg",
+  "smtp-com":     "/logos/smtp-com.svg",
 };
-const CLEARBIT: Record<string, string> = PROVIDER_LOGOS;
+const CLEARBIT: Record<string, string> = PROVIDER_LOGOS; // local SVGs
+
 
 // ── Toast ─────────────────────────────────────────────────────────────────────
 function useToast() {
@@ -221,7 +222,7 @@ function ProviderLogo({ provider, size = 28 }: { provider: Provider; size?: numb
   return (
     <div className="shrink-0 rounded-md bg-white/[0.06] ring-1 ring-white/10 flex items-center justify-center overflow-hidden" style={box} title={provider.name}>
       <img src={src} alt={provider.name}
-        style={{ width: Math.max(16, size - 6), height: Math.max(16, size - 6) }}
+        style={{ width: Math.max(16, size - 4), height: Math.max(16, size - 4) }}
         className="object-contain"
         loading="lazy"
         onError={() => setErr(true)} />
