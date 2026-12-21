@@ -509,11 +509,10 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const remaining = gaugeSession ? Math.max(0, gaugeSession.targetVolume - gaugeSession.leadsCount) : 0;
 
   const kpis = stats ? [
-    { label: "Leads", value: animLeads, sub: `${sessions.length} sessions · ${sessions.filter((s) => s.status === "completed").length} done`, color: "text-emerald-300", bg: "bg-emerald-500/10" },
-    { label: "Reachable Emails", value: animEmails, sub: `${stats.verifiedEmails} verified · ${pct(stats.totalEmails, stats.totalLeads)} coverage`, color: "text-sky-300", bg: "bg-sky-500/10" },
     { label: "Decision Makers", value: stats.peopleNamed ?? 0, sub: `${pct(stats.peopleNamed ?? 0, stats.totalLeads)} named contacts`, color: "text-violet-300", bg: "bg-violet-500/10" },
-    { label: "Phone Numbers", value: animPhones, sub: `${stats.directPhones ?? 0} direct · ${pct(stats.totalPhones, stats.totalLeads)} coverage`, color: "text-amber-300", bg: "bg-amber-500/10" },
-    { label: "Pipeline", value: activeSessions.length + pausedList.length, sub: activeSessions.length > 0 ? `${activeSessions.length} running now` : "No active scrapes", color: activeSessions.length > 0 ? "text-lime-300" : "text-[hsl(var(--muted-foreground))]", bg: activeSessions.length > 0 ? "bg-lime-500/10" : "bg-[hsl(var(--muted))]" },
+    { label: "Reachable Emails", value: animEmails, sub: `${stats.verifiedEmails} verified · ${pct(stats.totalEmails, stats.totalLeads)} coverage`, color: "text-sky-300", bg: "bg-sky-500/10" },
+    { label: "Total Leads", value: animLeads, sub: `${sessions.length} sessions · ${sessions.filter((s) => s.status === "completed").length} done`, color: "text-emerald-300", bg: "bg-emerald-500/10" },
+    { label: "Active Now", value: activeSessions.length + pausedList.length, sub: activeSessions.length > 0 ? `${activeSessions.length} running now` : "No active scrapes", color: activeSessions.length > 0 ? "text-lime-300" : "text-[hsl(var(--muted-foreground))]", bg: activeSessions.length > 0 ? "bg-lime-500/10" : "bg-[hsl(var(--muted))]" },
   ] : [];
 
   const statusColor = (s: Session["status"]) =>
@@ -563,7 +562,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
         {/* KPI Cards */}
         {!loading && stats && (
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
             {kpis.map(({ label, value, sub, color, bg }) => (
               <div key={label} className={`${bg} rounded-xl border border-white/10 px-3.5 py-3 min-w-0 transition-colors hover:border-white/20`}>
                 <p className="text-[11px] uppercase tracking-wide text-[hsl(var(--muted-foreground))] truncate">{label}</p>

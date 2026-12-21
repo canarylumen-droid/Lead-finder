@@ -303,8 +303,8 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
     browser = null;
 
     // Phase 2+: Deep crawl discovered websites in waves until target met or exhausted
-    const siteLimit = pLimit(15);
-    const emailLimit = pLimit(60);
+    const siteLimit = pLimit(20);
+    const emailLimit = pLimit(80);
     const stageStr = stages.length > 0 ? stages.join(", ") : null;
     const sectorStr = niches.length > 0 ? niches.join(", ") : null;
 
@@ -318,7 +318,7 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
 
           const urls = [origin, ...CRAWL_PATHS.map((p) => `${origin}${p}`)];
           const fetched = await Promise.allSettled(
-            urls.map(async (u) => ({ url: u, html: await fetchPage(u, 4500) })),
+            urls.map(async (u) => ({ url: u, html: await fetchPage(u, 3000) })),
           );
 
           const pages: Array<{ url: string; html: string | null }> = [];
