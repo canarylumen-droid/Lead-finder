@@ -77,7 +77,7 @@ const CRAWL_PATHS = [
   "/about",
 ];
 
-const MAX_WEB_QUERIES = 80;
+const MAX_WEB_QUERIES = 120;
 
 function buildWebQueries(config: WebInvestorConfig): Array<{ query: string; niche: string; city: string; country: string }> {
   const sectors = config.niches.length > 0 ? config.niches : ["startup", "technology"];
@@ -88,6 +88,14 @@ function buildWebQueries(config: WebInvestorConfig): Array<{ query: string; nich
   const cities = config.cities.length > 0 ? config.cities : [""];
 
   const queries: Array<{ query: string; niche: string; city: string; country: string }> = [];
+  const seenQ = new Set<string>();
+  const pushQ = (query: string, niche: string, city: string) => {
+    const q = query.replace(/\s+/g, " ").trim();
+    const k = q.toLowerCase();
+    if (!q || seenQ.has(k) || queries.length >= MAX_WEB_QUERIES) return;
+    seenQ.add(k);
+    queries.push({ query: q, niche, city: city || "Global", country: city ? (config.cityCountryMap[city] ?? "Global") : "Global" });
+  };
 
   // Round-robin across investor types so selecting every type actually searches for every type.
   outer: for (const city of cities) {
@@ -97,34 +105,49 @@ function buildWebQueries(config: WebInvestorConfig): Array<{ query: string; nich
         const stageStr = stages.slice(0, 2).join(" OR ");
         const templates = t.includes("angel")
           ? [
-              `"angel investor" "${sector}" ${city} ("portfolio" OR "investments" OR "contact" OR "email")`.trim(),
-              `"individual angel investor" "${sector}" ${city} ("about" OR "investments" OR "founder")`.trim(),
-              `"angel syndicate lead" "${sector}" ${city} ("contact" OR "team" OR "apply")`.trim(),
-              `"operator angel investor" "${sector}" ${stageStr} ${city}`.trim(),
+              `"angel investor" "${sector}" ${city} ("portfolio" OR "investments" OR "contact" OR "email")`,
+              `"individual angel investor" "${sector}" ${city} ("about" OR "investments" OR "founder" OR "email")`,
+              `"angel syndicate lead" "${sector}" ${city} ("contact" OR "team" OR "apply")`,
+              `"operator angel investor" "${sector}" ${stageStr} ${city} ("angel" OR "investor")`,
+              `"startup angel" "${sector}" ${city} "invests in" "email"`,
+              `"solo angel investor" "${sector}" ${city} "portfolio" "contact"`,
             ]
           : t.includes("micro")
           ? [
-              `"micro vc fund" "${sector}" ${stageStr} ${city} ("pitch" OR "apply" OR "team" OR "partners")`.trim(),
-              `"micro venture capital fund" "${sector}" ${city} ("portfolio" OR "contact" OR "submit deck")`.trim(),
-              `"pre-seed micro fund" "${sector}" ${city} "pitch us"`.trim(),
+              `"micro vc fund" "${sector}" ${stageStr} ${city} ("pitch" OR "apply" OR "team" OR "partners")`,
+              `"micro venture capital fund" "${sector}" ${city} ("portfolio" OR "contact" OR "submit deck")`,
+              `"pre-seed micro fund" "${sector}" ${city} "pitch us"`,
+              `"small VC fund" "${sector}" ${city} "partners" "contact"`,
             ]
           : t.includes("corporate")
           ? [
-              `"corporate venture capital" "${sector}" ${city} ("ventures" OR "innovation fund" OR "pitch")`.trim(),
-              `"corporate vc" "${sector}" ${stageStr} ${city} ("apply" OR "contact" OR "team")`.trim(),
+              `"corporate venture capital" "${sector}" ${city} ("ventures" OR "innovation fund" OR "pitch")`,
+              `"corporate vc" "${sector}" ${stageStr} ${city} ("apply" OR "contact" OR "team")`,
+              `"strategic venture arm" "${sector}" ${city} "startup investment"`,
             ]
           : [
-              `"${invType}" ("pitch us" OR "submit your deck" OR "submit pitch" OR "apply") "${sector}" ${city}`.trim(),
-              `"${invType}" ("${stageStr}") "${sector}" ("team" OR "partners" OR "contact") ${city}`.trim(),
+              `"${invType}" ("pitch us" OR "submit your deck" OR "submit pitch" OR "apply") "${sector}" ${city}`,
+              `"${invType}" ("${stageStr}") "${sector}" ("team" OR "partners" OR "contact") ${city}`,
+              `"${invType}" "${sector}" ${city} "portfolio" "partner email"`,
             ];
         for (const q of templates) {
           if (queries.length >= MAX_WEB_QUERIES) break outer;
-          queries.push({
-            query: q,
-            niche: sector,
-            city: city || "Global",
-            country: city ? (config.cityCountryMap[city] ?? "Global") : "Global",
-          });
+          pushQ(q, sector, city);
+        }
+      }
+    }
+  }
+  // Global fallback pass when location-limited queries are too narrow
+  if (queries.length < 20) {
+    for (const invType of types) {
+      const t = invType.toLowerCase();
+      for (const sector of sectors) {
+        if (queries.length >= MAX_WEB_QUERIES) break;
+        if (t.includes("angel")) {
+          pushQ(`"angel investor" "${sector}" "personal website" "contact"`, sector, "");
+          pushQ(`"angel investor" "${sector}" "startup investments" "email"`, sector, "");
+        } else {
+          pushQ(`"${invType}" "${sector}" "pitch us" "contact"`, sector, "");
         }
       }
     }
@@ -135,7 +158,7 @@ function buildWebQueries(config: WebInvestorConfig): Array<{ query: string; nich
 async function searchWebForInvestorSites(
   browser: Browser,
   query: string,
-  maxPages = 4,
+  maxPages = 6,
 ): Promise<string[]> {
   const context = await browser.newContext({
     userAgent:
