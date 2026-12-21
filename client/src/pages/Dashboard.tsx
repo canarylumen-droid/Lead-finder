@@ -868,77 +868,33 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       <option value="regional">📍 Region-Only</option>
                       <option value="unknown">Geo Unknown</option>
                     </select>
-                    <button
-                      type="button"
-                      data-testid={`btn-email-filter-${selectedSession.id}`}
-                      onClick={toggleHasEmailFilter}
-                      className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
-                        hasEmailOnly
-                          ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
-                          : "bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
-                      }`}
-                    >
-                      <span>Emails Only</span>
+                                        <button type="button" data-testid={`btn-email-filter-${selectedSession.id}`} onClick={toggleHasEmailFilter} title="Emails only" className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs rounded-lg border transition ${hasEmailOnly ? "bg-blue-500/20 text-blue-300 border-blue-500/40" : "bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"}`}>
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+                      <span className="hidden lg:inline">Emails</span>
                     </button>
-                    <button
-                      type="button"
-                      data-testid={`btn-contact-filter-${selectedSession.id}`}
-                      onClick={toggleContactFilter}
-                      title="Only show leads with a real person's name or a direct phone"
-                      className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
-                        contactOnly
-                          ? "bg-teal-500/20 text-teal-300 border-teal-500/40"
-                          : "bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
-                      }`}
-                    >
-                      <span>People Only</span>
+                    <button type="button" data-testid={`btn-contact-filter-${selectedSession.id}`} onClick={toggleContactFilter} title="People only" className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs rounded-lg border transition ${contactOnly ? "bg-teal-500/20 text-teal-300 border-teal-500/40" : "bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"}`}>
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+                      <span className="hidden lg:inline">People</span>
                     </button>
-                    <button
-                      type="button"
-                      data-testid={`btn-pitch-filter-${selectedSession.id}`}
-                      onClick={togglePitchFormFilter}
-                      className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
-                        pitchFormOnly
-                          ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
-                          : "bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
-                      }`}
-                    >
-                      <span>Pitch Form Only</span>
+                    <button type="button" data-testid={`btn-pitch-filter-${selectedSession.id}`} onClick={togglePitchFormFilter} title="Pitch form only" className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs rounded-lg border transition ${pitchFormOnly ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40" : "bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"}`}>
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                      <span className="hidden lg:inline">Pitch</span>
                     </button>
-                    <button
-                      type="button"
-                      data-testid={`btn-verify-emails-${selectedSession.id}`}
-                      disabled={verifyingEmails}
-                      onClick={() => verifySessionEmails(selectedSession.id)}
-                      className="flex items-center gap-1 px-2.5 py-2 bg-emerald-700/80 hover:bg-emerald-600 text-[hsl(var(--foreground))] text-xs rounded-lg border border-emerald-600/70 transition disabled:opacity-50"
-                    >
-                      <span>{verifyingEmails ? "Checking…" : "Check Emails"}</span>
+                    <button type="button" data-testid={`btn-verify-emails-${selectedSession.id}`} disabled={verifyingEmails} onClick={() => verifySessionEmails(selectedSession.id)} title="Check emails" className="inline-flex items-center gap-1.5 px-2.5 py-2 bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-300 text-xs rounded-lg border border-emerald-500/25 transition disabled:opacity-50">
+                      <svg className={`w-3.5 h-3.5 ${verifyingEmails ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                      <span className="hidden lg:inline">{verifyingEmails ? "Checking..." : "Verify"}</span>
                     </button>
-                    <button
-                      type="button"
-                      data-testid={`btn-enrich-contacts-${selectedSession.id}`}
-                      disabled={enrichingContacts}
-                      onClick={() => enrichContacts(selectedSession.id)}
-                      title="Scan each website for the owner's name, direct phone, founding year and personal email"
-                      className="flex items-center gap-1 px-2.5 py-2 bg-teal-700/80 hover:bg-teal-600 text-[hsl(var(--foreground))] text-xs rounded-lg border border-teal-600/70 transition disabled:opacity-50"
-                    >
-                      <span>{enrichingContacts ? "Enriching…" : "Enrich Contacts"}</span>
+                    <button type="button" data-testid={`btn-enrich-contacts-${selectedSession.id}`} disabled={enrichingContacts} onClick={() => enrichContacts(selectedSession.id)} title="Enrich contacts" className="inline-flex items-center gap-1.5 px-2.5 py-2 bg-violet-600/15 hover:bg-violet-600/25 text-violet-300 text-xs rounded-lg border border-violet-500/25 transition disabled:opacity-50">
+                      <svg className={`w-3.5 h-3.5 ${enrichingContacts ? 'animate-pulse' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                      <span className="hidden lg:inline">{enrichingContacts ? "Enriching..." : "Enrich"}</span>
                     </button>
-                    <button data-testid={`btn-csv-email-${selectedSession.id}`}
-                      onClick={() => downloadCSV(selectedSession.id, true)}
-                      className="flex items-center gap-1 px-2.5 py-2 bg-[hsl(var(--primary)/0.85)] hover:bg-[hsl(var(--primary))] text-[hsl(var(--foreground))] text-xs rounded-lg border border-[hsl(var(--primary)/0.4)] transition">
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
-                      </svg>
-                      <span className="hidden sm:inline">Emails CSV</span>
+                    <button data-testid={`btn-csv-email-${selectedSession.id}`} onClick={() => downloadCSV(selectedSession.id, true)} title="Export emails CSV" className="inline-flex items-center gap-1.5 px-2.5 py-2 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg border border-[hsl(var(--border))] transition">
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                      <span className="hidden lg:inline">Emails CSV</span>
                     </button>
-                    <button data-testid={`btn-csv-${selectedSession.id}`}
-                      onClick={() => downloadCSV(selectedSession.id, false)}
-                      className="flex items-center gap-1 px-2.5 py-2 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] text-xs rounded-lg border border-[hsl(var(--border))] transition">
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-                      </svg>
-                      <span className="hidden sm:inline">All CSV</span>
+                    <button data-testid={`btn-csv-${selectedSession.id}`} onClick={() => downloadCSV(selectedSession.id, false)} title="Export all CSV" className="inline-flex items-center gap-1.5 px-2.5 py-2 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg border border-[hsl(var(--border))] transition">
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                      <span className="hidden lg:inline">All CSV</span>
                     </button>
                   </div>
                 )}
