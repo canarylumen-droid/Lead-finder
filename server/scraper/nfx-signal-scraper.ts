@@ -411,6 +411,9 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
   const shouldFinalize = config.finalize !== false;
   const firmDomainCache = new Map<string, string | null>();
   const pitchCache = new Map<string, PitchFormResult>();
+  const selectedTypes = (config.investorTypes ?? []).filter(Boolean);
+  const isAngelMode = selectedTypes.some((t) => /angel/i.test(t));
+  const roleMailbox = (e: string) => /^(info|contact|hello|support|sales|admin|office|team|enquiries|inquiries|press|media|jobs|careers|ir|investorrelations|deals|pitch)@/i.test(e);
 
   try {
     const allLists = await fetchNfxInvestorLists();
@@ -562,7 +565,7 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
             18_000,
             null,
           );
-          if (emailRes) {
+          if (emailRes && (!isAngelMode || !roleMailbox(emailRes.email))) {
             await updateLeadEmail(
               leadId,
               sessionId,

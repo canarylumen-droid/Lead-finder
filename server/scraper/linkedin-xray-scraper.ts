@@ -246,6 +246,9 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
   const shouldFinalize = config.finalize !== false;
   const selectedTypes = (config.investorTypes ?? []).filter(Boolean);
   const strictTypes = selectedTypes.length > 0 && selectedTypes.length < ALL_INVESTOR_TYPES.length;
+  const isAngelMode = selectedTypes.some((t) => /angel/i.test(t));
+  const roleMailbox = (e: string) => /^(info|contact|hello|support|sales|admin|office|team|enquiries|inquiries|press|media|jobs|careers|ir|investorrelations|deals|pitch)@/i.test(e);
+  const personalishMailbox = (e: string) => !roleMailbox(e);
   const firmSiteCache = new Map<string, string | null>();
   const pitchCache = new Map<string, PitchFormResult>();
 
@@ -399,12 +402,11 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
                 if (config.onlyGlobalFounders && geoFocus === "regional") continue;
 
                 // Respect the investor types the user picked (skipped when they picked them all)
-                if (
-                  strictTypes &&
-                  matchedType &&
-                  !selectedTypes.some((t) => t.toLowerCase() === matchedType.toLowerCase())
-                ) {
-                  continue;
+                if (strictTypes && matchedType) {
+                  const wanted = selectedTypes.map((t) => t.toLowerCase());
+                  const got = (matchedType || "").toLowerCase();
+                  const typeMatch = wanted.some((t) => got === t || got.includes(t) || t.includes(got) || (t.includes("angel") && got.includes("angel")) || (t.includes("micro") && got.includes("micro")));
+                  if (!typeMatch && !(isAngelMode && /angel|individual|operator/i.test(got))) continue;
                 }
 
                 const leadId = await insertLeadRecord(
@@ -483,7 +485,7 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
                       const foundEmail = await firmLookupLimit(() =>
                         huntPersonEmailInWebSnippets(browser!, parsed.name, hint),
                       );
-                      if (foundEmail) {
+                      if (foundEmail && (!isAngelMode || personalishMailbox(foundEmail))) {
                         const check = await verifyEmailAddress(foundEmail, { smtpCheck: verifySmtp });
                         await updateLeadEmail(leadId, sessionId, state, foundEmail, check.valid, "web_snippet", check.status);
                       } else {

@@ -304,6 +304,10 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
   const shouldFinalize = config.finalize !== false;
   const selectedTypes = (investorTypes ?? []).filter(Boolean);
   const strictTypes = selectedTypes.length > 0 && selectedTypes.length < ALL_INVESTOR_TYPES.length;
+  const isAngelMode = selectedTypes.some((t) => /angel/i.test(t));
+  const isMicroVcMode = selectedTypes.some((t) => /micro\s*vc|micro venture/i.test(t));
+  const roleMailbox = (e: string) => /^(info|contact|hello|support|sales|admin|office|team|enquiries|inquiries|press|media|jobs|careers|ir|investorrelations|deals|pitch)@/i.test(e);
+  const personalishMailbox = (e: string) => !roleMailbox(e);
 
   let browser: Browser | null = null;
   try {
@@ -328,12 +332,25 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
       const queries: Array<{ query: string; city: string; country: string }> = [];
       for (const kw of searchKeywords) {
         for (const city of cityList) {
-          const q = `${kw} (${typeFilter}) ${city}`.trim();
-          queries.push({
-            query: q,
-            city: city || "Global",
-            country: city ? (cityCountryMap[city] ?? "Global") : "Global",
-          });
+          const base = isAngelMode
+            ? [
+                `"angel investor" "${kw}" ${city} ("portfolio" OR "email" OR "contact")`,
+                `"individual angel investor" "${kw}" ${city} ("about" OR "investments")`,
+                `"operator angel" "${kw}" ${city} "startup investor"`,
+              ]
+            : isMicroVcMode
+            ? [
+                `"micro vc fund" "${kw}" ${city} ("team" OR "partners" OR "pitch")`,
+                `"pre-seed micro fund" "${kw}" ${city} "contact"`,
+              ]
+            : [`${kw} (${typeFilter}) ${city}`];
+          for (const q of base) {
+            queries.push({
+              query: q.trim(),
+              city: city || "Global",
+              country: city ? (cityCountryMap[city] ?? "Global") : "Global",
+            });
+          }
         }
       }
 
@@ -408,12 +425,14 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
 
           const geoFocus = extractGeoFocusFromText(ruleMeta.summaryText);
           if (config.onlyGlobalFounders && geoFocus === "regional") return;
-          if (
-            strictTypes &&
-            ruleMeta.classified &&
-            !selectedTypes.some((t) => t.toLowerCase() === ruleMeta.investorType.toLowerCase())
-          ) {
-            return;
+          if (strictTypes && ruleMeta.classified) {
+            const wanted = selectedTypes.map((t) => t.toLowerCase());
+            const got = (ruleMeta.investorType || "").toLowerCase();
+            const typeMatch = wanted.some((t) => got === t || got.includes(t) || t.includes(got) || (t.includes("angel") && got.includes("angel")) || (t.includes("micro") && got.includes("micro")));
+            if (!typeMatch && !(isAngelMode && /angel|individual|operator/i.test(got))) return;
+          }
+          if (isAngelMode && !/angel/i.test(ruleMeta.investorType || "") && !/fund|capital|partners|venture/i.test(firmName)) {
+            ruleMeta.investorType = "Angel Investor";
           }
 
           // Deduplicate extracted members by lowercase name
@@ -429,6 +448,7 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
           if (uniqueMembers.size > 0) {
             for (const m of Array.from(uniqueMembers.values())) {
               if (cancelledSessions.has(sessionId) || state.leadsCount >= targetVolume) break;
+              if (isAngelMode && /capital|ventures|fund|partners|group|llc|ltd|inc\.|management/i.test(m.name) && !m.email) continue;
 
               let aiFields = null;
               if (aiEnrich && description) {
@@ -482,8 +502,9 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
 
               if (!leadId) continue;
 
-              if (m.email) {
-                const knownEmail = m.email;
+              const memberEmail = m.email && (!isAngelMode || personalishMailbox(m.email)) ? m.email : null;
+              if (memberEmail) {
+                const knownEmail = memberEmail;
                 emailLimit(async () => {
                   const check = await verifyEmailAddress(knownEmail, { smtpCheck: verifySmtp });
                   await updateLeadEmail(leadId, sessionId, state, knownEmail, check.valid, "team_page", check.status);
@@ -511,14 +532,18 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
             }
           } else {
             // Save firm-level lead
-            const bestSiteEmail =
-              Array.from(siteEmails).find((e) => /^(pitch|deals|invest|founders|hello|contact|info)@/i.test(e)) ||
-              Array.from(siteEmails)[0] ||
-              null;
+            const allEmails = Array.from(siteEmails);
+            const personalEmail = allEmails.find((e) => personalishMailbox(e)) || null;
+            const roleEmail = allEmails.find((e) => /^(pitch|deals|invest|founders|submit|partner)@/i.test(e)) || allEmails.find((e) => roleMailbox(e)) || allEmails[0] || null;
+            const bestSiteEmail = isAngelMode ? personalEmail : (personalEmail || roleEmail);
 
             // Reject CTA/marketing page titles masquerading as firm names
             if (looksLikeJunkPhrase(firmName)) return;
+            const nameLooksPerson = /^[A-Z][a-z]+(?:\s+[A-Z][a-z'.-]+){1,3}$/.test((firmName || "").trim());
+            if (isAngelMode && !personalEmail && !(pitchInfo.hasPitchForm && nameLooksPerson)) return;
 
+            const derivedNameFromEmail = personalEmail ? personalEmail.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).trim() : "";
+            const leadName = (isAngelMode && !nameLooksPerson && derivedNameFromEmail.split(" ").length >= 2) ? derivedNameFromEmail : firmName;
             const leadId = await insertLeadRecord(
               {
                 sessionId,
@@ -527,7 +552,7 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
                 niche: nicheLabel,
                 city: defaultCity,
                 country: defaultCountry,
-                name: firmName,
+                name: leadName,
                 phone: ruleMeta.phone,
                 website: origin,
                 rating: null,
