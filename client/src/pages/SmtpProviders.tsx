@@ -486,7 +486,7 @@ export default function SmtpProviders({ user }: { user: User }) {
                       <td className="px-4 py-3 font-medium text-[hsl(var(--foreground))]">{a.label}</td>
                       <td className="px-4 py-3 font-mono text-xs text-[hsl(var(--muted-foreground))]">{a.smtpHost ?? "—"}</td>
                       <td className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))]">{a.smtpPort ?? "—"}</td>
-                      <td className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))] max-w-[140px] truncate">{a.smtpUser ?? "—"}</td>
+                      <td className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))] max-w-[140px] truncate">{a.smtpUser ?? "-"}</td>
                       <td className="px-4 py-3">
                         {a.isActive === 0
                           ? <span className="px-2 py-0.5 rounded-full text-[10px] bg-gray-500/15 text-gray-300 border border-gray-500/30 font-medium">Disabled</span>
@@ -497,12 +497,15 @@ export default function SmtpProviders({ user }: { user: User }) {
                       <td className="px-4 py-3">
                         <div className="flex gap-1 justify-end items-center">
                           <button
+                            type="button"
+                            role="switch"
+                            aria-checked={a.isActive === 1}
                             onClick={() => toggleAcct.mutate({ id: a.id, isActive: a.isActive === 1 ? 0 : 1 })}
                             data-testid={`button-toggle-account-${a.id}`}
                             title={a.isActive === 1 ? "Disable account" : "Enable account"}
-                            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors border ${a.isActive === 1 ? "bg-[hsl(var(--primary)/0.35)] border-[hsl(var(--primary)/0.5)]" : "bg-[hsl(var(--muted))] border-[hsl(var(--border))]"}`}
+                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-[hsl(var(--primary)/0.35)] ${a.isActive === 1 ? "bg-emerald-500/25 border-emerald-500/50" : "bg-[hsl(var(--muted))] border-[hsl(var(--border))]"}`}
                           >
-                            <span className={`inline-block h-3.5 w-3.5 transform rounded-full transition-transform ${a.isActive === 1 ? "translate-x-4 bg-[hsl(var(--primary))]" : "translate-x-1 bg-[hsl(var(--muted-foreground))]"}`} />
+                            <span className={`pointer-events-none inline-block h-4 w-4 rounded-full shadow-sm transform transition-transform duration-200 ${a.isActive === 1 ? "translate-x-6 bg-emerald-400" : "translate-x-1 bg-[hsl(var(--muted-foreground))]"}`} />
                           </button>
                           <Btn variant="ghost" className="px-2 py-1.5" onClick={() => openEdit(a)} data-testid={`button-edit-account-${a.id}`} title="Edit">
                             <Pencil size={13} />
