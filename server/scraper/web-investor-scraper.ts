@@ -443,8 +443,13 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
             // Skip marketing/CTA page titles masquerading as firm names
             if (looksLikeJunkPhrase(firmName)) return;
             // Angel mode: avoid generic role-mailbox-only firm entries; we want personal contacts.
-            if (isAngelMode && !personalEmail && !pitchInfo.hasPitchForm) return;
+            const nameLooksPerson = /^[A-Z][a-z]+(?:\s+[A-Z][a-z'.-]+){1,3}$/.test((firmName || "").trim());
+            if (isAngelMode && !personalEmail && !(pitchInfo.hasPitchForm && nameLooksPerson)) return;
 
+            const derivedNameFromEmail = personalEmail ? personalEmail.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).trim() : "";
+            const leadName = (isAngelMode && !nameLooksPerson && derivedNameFromEmail.split(" ").length >= 2)
+              ? derivedNameFromEmail
+              : firmName;
             const leadId = await insertLeadRecord(
               {
                 sessionId,
@@ -453,7 +458,7 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
                 niche: meta.niche,
                 city: meta.city,
                 country: meta.country,
-                name: firmName,
+                name: leadName,
                 phone: ruleMeta.phone,
                 website: origin,
                 rating: null,
