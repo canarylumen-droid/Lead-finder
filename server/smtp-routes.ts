@@ -91,6 +91,7 @@ const accountSchema = z.object({
   smtpPort:    z.number().int().optional(),
   smtpUser:    z.string().optional(),
   smtpPass:    z.string().optional(),
+  isActive:    z.number().int().min(0).max(1).optional(),
 });
 
 smtpRouter.post("/api/smtp/accounts", async (req: Request, res: Response) => {
@@ -132,6 +133,10 @@ smtpRouter.patch("/api/smtp/accounts/:id", async (req: Request, res: Response) =
   if (patch.smtpHost !== undefined) updates.smtpHost = patch.smtpHost ?? null;
   if (patch.smtpPort !== undefined) updates.smtpPort = patch.smtpPort ?? null;
   if (patch.smtpUser !== undefined) updates.smtpUser = patch.smtpUser ?? null;
+  if (patch.isActive !== undefined) {
+    updates.isActive = patch.isActive;
+    if (patch.isActive === 1) { updates.degradedAt = null; updates.lastError = null; }
+  }
   if (patch.apiKey   !== undefined && patch.apiKey !== "••••••••")   updates.apiKey   = patch.apiKey   ? encrypt(patch.apiKey)   : null;
   if (patch.smtpPass !== undefined && patch.smtpPass !== "••••••••") updates.smtpPass = patch.smtpPass ? encrypt(patch.smtpPass) : null;
 
@@ -226,6 +231,7 @@ smtpRouter.post("/api/smtp/accounts/:id/test", async (req: Request, res: Respons
       auth: account.smtpUser ? { user: account.smtpUser, pass } : undefined,
     });
     await transport.verify();
+    await db.update(smtpAccounts).set({ lastError: null, degradedAt: null, isActive: 1 }).where(eq(smtpAccounts.id, id));
     res.json({ ok: true, message: "Connection verified" });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);

@@ -6,7 +6,7 @@ import {
 import { launchSessionSchema, type SourceType } from "../shared/schema.js";
 import { dispatchScrapeSession, cancelledSessions, pausedSessions, clearInMemoryLeadState } from "./scraper/index.js";
 import { fetchNfxInvestorLists } from "./scraper/nfx-signal-scraper.js";
-import { isAiConfigured } from "./scraper/ai-enricher.js";
+import { isAiConfiguredAsync } from "./scraper/ai-enricher.js";
 import { verifyEmailAddress, findEmailForBusinessDetailed, hasMXRecord, scoreEmail, classifyEmailType, emailTypeRank, isRelatedDomain, nameFromEmail, firstFromEmail } from "./scraper/email-finder.js";
 import { enrichBusinessContact } from "./scraper/contact-enricher.js";
 import pLimit from "p-limit";
@@ -114,7 +114,7 @@ function requireUser(req: Request, res: Response): number | null {
 router.get("/api/scraper/meta", async (_req: Request, res: Response) => {
   const lists = await fetchNfxInvestorLists().catch(() => []);
   res.json({
-    aiConfigured: isAiConfigured(),
+    aiConfigured: await isAiConfiguredAsync().catch(() => false),
     nfxListsCount: lists.length,
     nfxLists: lists,
   });

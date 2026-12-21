@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { User } from "../App";
 import { apiRequest } from "../lib/queryClient";
@@ -20,23 +20,24 @@ interface Mapping {
 }
 
 // Clearbit logos take priority — official hi-res brand logos
-const CLEARBIT: Record<string, string> = {
-  resend:         "https://logo.clearbit.com/resend.com",
-  brevo:          "https://logo.clearbit.com/brevo.com",
-  mailgun:        "https://logo.clearbit.com/mailgun.com",
-  sendgrid:       "https://logo.clearbit.com/sendgrid.com",
+const PROVIDER_LOGOS: Record<string, string> = {
+  resend:         "https://cdn.simpleicons.org/resend/ffffff",
+  brevo:          "https://cdn.simpleicons.org/brevo/0B996E",
+  mailgun:        "https://cdn.simpleicons.org/mailgun/F06B66",
+  sendgrid:       "https://cdn.simpleicons.org/twilio/F22F46",
   postmark:       "https://logo.clearbit.com/postmarkapp.com",
   sparkpost:      "https://logo.clearbit.com/sparkpost.com",
-  "amazon-ses":   "https://logo.clearbit.com/amazonaws.com",
-  mailjet:        "https://logo.clearbit.com/mailjet.com",
+  "amazon-ses":   "https://cdn.simpleicons.org/amazonwebservices/FF9900",
+  mailjet:        "https://cdn.simpleicons.org/mailjet/9585F4",
   "elastic-email":"https://logo.clearbit.com/elasticemail.com",
   smtp2go:        "https://logo.clearbit.com/smtp2go.com",
-  mailtrap:       "https://logo.clearbit.com/mailtrap.io",
+  mailtrap:       "https://cdn.simpleicons.org/mailtrap/22D172",
   cloudmailin:    "https://logo.clearbit.com/cloudmailin.com",
-  mandrill:       "https://logo.clearbit.com/mailchimp.com",
-  zoho:           "https://logo.clearbit.com/zoho.com",
+  mandrill:       "https://cdn.simpleicons.org/mailchimp/FFE01B",
+  zoho:           "https://cdn.simpleicons.org/zoho/E42527",
   "smtp-com":     "https://logo.clearbit.com/smtp.com",
 };
+const CLEARBIT: Record<string, string> = PROVIDER_LOGOS;
 
 // ── Toast ─────────────────────────────────────────────────────────────────────
 function useToast() {
@@ -161,7 +162,7 @@ function AccountModal({ provider, editAccount, onClose, user, toast }: AccountMo
             <div>
               <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1">API Key</label>
               <div className="flex gap-2">
-                <Inp data-testid="input-api-key" type="password" placeholder="sk-… / your API key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="flex-1" />
+                <Inp data-testid="input-api-key" type="text" placeholder="sk-… / your API key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="flex-1" />
                 <Btn variant="outline" className="shrink-0 px-2.5" onClick={fetchCreds} disabled={fetching || !apiKey.trim()} data-testid="button-fetch-creds" title="Auto-fill SMTP credentials from API key">
                   {fetching ? <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" /> : <Zap size={14} />}
                 </Btn>
@@ -185,7 +186,7 @@ function AccountModal({ provider, editAccount, onClose, user, toast }: AccountMo
           </div>
           <div>
             <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1">Password / Token {isEdit && <span className="text-[10px] text-[hsl(var(--muted-foreground))]">(leave blank to keep current)</span>}</label>
-            <Inp data-testid="input-smtp-pass" type="password" value={smtpPass} onChange={(e) => setPass(e.target.value)} placeholder={isEdit ? "Leave blank to keep current" : "••••••••"} />
+            <Inp data-testid="input-smtp-pass" type="text" value={smtpPass} onChange={(e) => setPass(e.target.value)} placeholder={isEdit ? "Leave blank to keep current" : "••••••••"} />
           </div>
           {provider?.docsUrl && (
             <a href={provider.docsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-[hsl(var(--primary))] hover:underline mt-1">
@@ -208,22 +209,79 @@ function AccountModal({ provider, editAccount, onClose, user, toast }: AccountMo
 function ProviderLogo({ provider, size = 28 }: { provider: Provider; size?: number }) {
   const src = CLEARBIT[provider.slug] ?? provider.logoUrl ?? "";
   const [err, setErr] = useState(false);
+  const box = { width: size, height: size } as const;
   if (err || !src) {
     return (
-      <div className="flex items-center justify-center rounded text-white text-[11px] font-bold shrink-0"
-        style={{ width: size, height: size, backgroundColor: provider.color ?? "#6366f1" }}>
+      <div className="flex items-center justify-center rounded-md text-white text-[11px] font-bold shrink-0 ring-1 ring-white/10"
+        style={{ ...box, backgroundColor: provider.color ?? "#6366f1" }} title={provider.name}>
         {provider.name[0]}
       </div>
     );
   }
   return (
-    <img src={src} alt={provider.name} style={{ width: size, height: size }}
-      className="rounded object-contain shrink-0"
-      onError={() => setErr(true)} />
+    <div className="shrink-0 rounded-md bg-white/[0.06] ring-1 ring-white/10 flex items-center justify-center overflow-hidden" style={box} title={provider.name}>
+      <img src={src} alt={provider.name}
+        style={{ width: Math.max(16, size - 6), height: Math.max(16, size - 6) }}
+        className="object-contain"
+        loading="lazy"
+        onError={() => setErr(true)} />
+    </div>
   );
 }
-
 // ── Main Page ─────────────────────────────────────────────────────────────────
+
+function ApiKeysCard({ user, toast }: { user: User; toast: (t: string, ok?: boolean) => void }) {
+  const h = { "Content-Type":"application/json", "x-user-id": String(user.id) };
+  const [keys, setKeys] = useState<Record<string,{configured:boolean;masked:string|null}>>({});
+  const [drafts, setDrafts] = useState<Record<string,string>>({});
+  const [saving, setSaving] = useState<string | null>(null);
+  async function load() {
+    const r = await fetch("/api/settings/keys", { headers: { "x-user-id": String(user.id) } });
+    if (r.ok) { const d = await r.json(); setKeys(d.keys || {}); }
+  }
+  useEffect(() => { load(); }, []);
+  async function save(key: string) {
+    setSaving(key);
+    try {
+      const r = await fetch("/api/settings/keys", { method: "PUT", headers: h, body: JSON.stringify({ key, value: drafts[key] ?? "" }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.message || "Failed");
+      toast(key + " saved");
+      setDrafts(p => ({ ...p, [key]: "" }));
+      await load();
+    } catch (e:any) { toast(e.message, false); }
+    finally { setSaving(null); }
+  }
+  const rows = [
+    { key: "GEMINI_API_KEY", label: "Gemini API Key", placeholder: "AIza..." },
+    { key: "OPENAI_API_KEY", label: "OpenAI API Key (optional)", placeholder: "sk-..." },
+  ];
+  return (
+    <div className="bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-xl p-5">
+      <div className="mb-4">
+        <h2 className="text-sm font-semibold text-[hsl(var(--foreground))]">AI / API Keys</h2>
+        <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">Saved from the UI (stored in app settings). No .env editing needed.</p>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {rows.map(r => {
+          const k = keys[r.key];
+          return (
+            <div key={r.key} className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-[hsl(var(--muted-foreground))]">{r.label}</label>
+                <span className={`text-[10px] px-2 py-0.5 rounded-full border ${k?.configured ? "bg-green-500/10 text-green-400 border-green-500/20" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))]"}`}>{k?.configured ? ("Configured " + (k.masked || "")) : "Not set"}</span>
+              </div>
+              <div className="flex gap-2">
+                <Inp type="text" placeholder={r.placeholder} value={drafts[r.key] ?? ""} onChange={(e) => setDrafts(p => ({ ...p, [r.key]: e.target.value }))} />
+                <Btn variant="outline" className="shrink-0" onClick={() => save(r.key)} disabled={saving===r.key || !(drafts[r.key]||"").trim()}>{saving===r.key ? "Saving..." : "Save"}</Btn>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 export default function SmtpProviders({ user }: { user: User }) {
   const { toast, Toasts } = useToast();
   const qc = useQueryClient();
@@ -282,6 +340,11 @@ export default function SmtpProviders({ user }: { user: User }) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["/api/smtp/mappings", user.id] }),
     onError: (e: Error) => toast(e.message, false),
   });
+  const toggleAcct = useMutation({
+    mutationFn: ({ id, isActive }: { id: number; isActive: number }) => apiRequest("PATCH", `/api/smtp/accounts/${id}`, { isActive }, h),
+    onSuccess: (_d, vars) => { qc.invalidateQueries({ queryKey: ["/api/smtp/accounts", user.id] }); toast(vars.isActive ? "Account enabled" : "Account disabled"); },
+    onError: (e: Error) => toast(e.message, false),
+  });
 
   const providerById  = (id: number) => providers.find((p) => p.id === id);
   const acctById      = (id: number) => accounts.find((a) => a.id === id);
@@ -320,6 +383,8 @@ export default function SmtpProviders({ user }: { user: User }) {
         <h1 className="text-2xl font-bold text-[hsl(var(--foreground))]">SMTP Providers</h1>
         <p className="text-[hsl(var(--muted-foreground))] mt-1 text-sm">Connect transactional email accounts and map domains to the relay multiplexer.</p>
       </div>
+
+      <ApiKeysCard user={user} toast={toast} />
 
       {/* Relay stats */}
       <div className="grid grid-cols-3 gap-4">
@@ -422,12 +487,22 @@ export default function SmtpProviders({ user }: { user: User }) {
                       <td className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))]">{a.smtpPort ?? "—"}</td>
                       <td className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))] max-w-[140px] truncate">{a.smtpUser ?? "—"}</td>
                       <td className="px-4 py-3">
-                        {a.degradedAt
+                        {a.isActive === 0
+                          ? <span className="px-2 py-0.5 rounded-full text-[10px] bg-gray-500/15 text-gray-300 border border-gray-500/30 font-medium">Disabled</span>
+                          : a.degradedAt
                           ? <span className="px-2 py-0.5 rounded-full text-[10px] bg-red-500/15 text-red-400 border border-red-500/30 font-medium">Degraded</span>
                           : <span className="px-2 py-0.5 rounded-full text-[10px] bg-green-500/15 text-green-400 border border-green-500/30 font-medium">Active</span>}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex gap-1 justify-end">
+                        <div className="flex gap-1 justify-end items-center">
+                          <button
+                            onClick={() => toggleAcct.mutate({ id: a.id, isActive: a.isActive === 1 ? 0 : 1 })}
+                            data-testid={`button-toggle-account-${a.id}`}
+                            title={a.isActive === 1 ? "Disable account" : "Enable account"}
+                            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors border ${a.isActive === 1 ? "bg-[hsl(var(--primary)/0.35)] border-[hsl(var(--primary)/0.5)]" : "bg-[hsl(var(--muted))] border-[hsl(var(--border))]"}`}
+                          >
+                            <span className={`inline-block h-3.5 w-3.5 transform rounded-full transition-transform ${a.isActive === 1 ? "translate-x-4 bg-[hsl(var(--primary))]" : "translate-x-1 bg-[hsl(var(--muted-foreground))]"}`} />
+                          </button>
                           <Btn variant="ghost" className="px-2 py-1.5" onClick={() => openEdit(a)} data-testid={`button-edit-account-${a.id}`} title="Edit">
                             <Pencil size={13} />
                           </Btn>

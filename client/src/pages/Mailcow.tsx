@@ -587,7 +587,7 @@ export default function MailcowPage({ user }: { user: User }) {
           </div>
           <div>
             <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1">API Key</label>
-            <Inp data-testid="input-mailcow-key" type="password" placeholder="API key from Mailcow admin → API → Create key" value={cfgKey} onChange={(e) => setCfgKey(e.target.value)} />
+            <Inp data-testid="input-mailcow-key" type="text" placeholder="API key from Mailcow admin → API → Create key" value={cfgKey} onChange={(e) => setCfgKey(e.target.value)} />
           </div>
           <p className="text-xs text-[hsl(var(--muted-foreground))]">Connection will be verified before saving. Domains and mailboxes load automatically after connecting.</p>
         </div>
@@ -639,7 +639,7 @@ export default function MailcowPage({ user }: { user: User }) {
           </div>
           <div>
             <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1">Password * (min 8 chars)</label>
-            <Inp data-testid="input-mb-pass" type="password" value={mbPass} onChange={(e) => setMbPass(e.target.value)} />
+            <Inp data-testid="input-mb-pass" type="text" value={mbPass} onChange={(e) => setMbPass(e.target.value)} />
           </div>
           <div>
             <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1">Quota (MB)</label>
@@ -662,7 +662,7 @@ export default function MailcowPage({ user }: { user: User }) {
           </div>
           <div>
             <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1">New Password (min 8 chars)</label>
-            <Inp data-testid="input-bulk-password" type="password" value={bulkPwd} onChange={(e) => setBulkPwd(e.target.value)} placeholder="Strong password" />
+            <Inp data-testid="input-bulk-password" type="text" value={bulkPwd} onChange={(e) => setBulkPwd(e.target.value)} placeholder="Strong password" />
           </div>
         </div>
         <div className="flex justify-end gap-2 mt-5">

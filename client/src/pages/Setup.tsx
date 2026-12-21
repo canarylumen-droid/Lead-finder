@@ -308,71 +308,73 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
     }
   };
 
-  const inputCls = "w-full px-3.5 py-2.5 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-500 text-sm focus:outline-none focus:ring-2 focus:ring-green-500/40 focus:border-green-500/60 transition";
-  const btnPrimary = "w-full py-2.5 bg-green-600 hover:bg-green-700 text-white font-semibold rounded-lg text-sm transition disabled:opacity-50 disabled:cursor-not-allowed";
-  const card = "bg-gray-900 rounded-xl border border-gray-800 p-5";
+  const inputCls = "w-full px-3.5 py-2.5 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded-lg text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] text-sm focus:outline-none focus:ring-2 focus:ring-[hsl(var(--primary)/0.35)] focus:border-[hsl(var(--primary)/0.6)] transition";
+  const btnPrimary = "w-full py-2.5 bg-[hsl(var(--primary))] hover:opacity-90 text-black font-semibold rounded-lg text-sm transition disabled:opacity-50 disabled:cursor-not-allowed";
+  const card = "bg-[hsl(var(--card))] rounded-2xl border border-[hsl(var(--border))] p-5 sm:p-6 shadow-sm";
   const isInvestorMode = sourceType !== "google_maps";
 
   return (
-    <div className="min-h-screen bg-gray-950 text-gray-100">
+    <div className="min-h-full text-[hsl(var(--foreground))]">
       {toast && (
-        <div className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-sm font-medium shadow-xl border ${
-          toast.err ? "bg-red-500/20 border-red-500/40 text-red-300" : "bg-green-500/20 border-green-500/40 text-green-300"}`}>
+        <div className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-sm font-medium shadow-xl border ${toast.err ? "bg-red-500/15 border-red-500/40 text-red-200" : "bg-emerald-500/15 border-emerald-500/40 text-emerald-200"}`}>
           {toast.msg}
         </div>
       )}
 
-      <header className="sticky top-0 z-40 bg-gray-900 border-b border-gray-800 px-3 py-2.5">
-        <div className="max-w-3xl mx-auto flex items-center gap-2.5">
-          <div className="w-7 h-7 bg-green-500 rounded-lg flex items-center justify-center shrink-0">
-            <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-            </svg>
+      <div className="border-b border-[hsl(var(--border))] bg-[hsl(var(--card)/0.7)] backdrop-blur">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.18em] text-[hsl(var(--muted-foreground))] font-semibold">Lead acquisition</p>
+              <h1 className="mt-1 text-2xl sm:text-3xl font-bold text-[hsl(var(--foreground))]">New Scrape</h1>
+              <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))] max-w-2xl">Pick a source, define who you want, then launch. Clean targeting keeps investors and local businesses separate.</p>
+            </div>
+            <div className="flex items-center gap-2 text-xs flex-wrap">
+              <span className="px-2.5 py-1.5 rounded-lg bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))]">
+                Source: <span className="text-[hsl(var(--foreground))] font-medium">{SOURCE_OPTIONS.find(o => o.id === sourceType)?.title ?? sourceType}</span>
+              </span>
+              <span className="px-2.5 py-1.5 rounded-lg bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))]">
+                Target: <span className="text-[hsl(var(--foreground))] font-medium">{targetVolume.toLocaleString()}</span>
+              </span>
+            </div>
           </div>
-          <span className="font-bold text-white text-sm">New Lead Scrape</span>
-          <div className="ml-auto flex items-center gap-1.5">
-            <span className="text-gray-500 text-xs hidden lg:block truncate max-w-[160px]">{user.email}</span>
-            <button onClick={onGoToDashboard} className="px-2.5 py-1 text-xs text-gray-400 hover:text-white bg-gray-800 hover:bg-gray-700 rounded-lg border border-gray-700 transition">
-              Dashboard
-            </button>
-            <button onClick={onLogout} className="px-2.5 py-1 text-xs text-gray-500 hover:text-white bg-gray-800 hover:bg-gray-700 rounded-lg border border-gray-700 transition">
-              Sign out
-            </button>
-          </div>
-        </div>
-      </header>
 
-      <div className="bg-gray-900 border-b border-gray-800">
-        <div className="max-w-3xl mx-auto px-3 flex">
-          {([
-            { n: 1, label: "Source & Targets" },
-            { n: 2, label: isInvestorMode ? "Locations (Optional)" : "Locations" },
-            { n: 3, label: "Settings & Launch" },
-          ] as const).map(({ n, label }) => (
-            <button key={n} onClick={() => setStep(n)} data-testid={`tab-step-${n}`}
-              className={`px-4 py-3 text-xs font-medium border-b-2 transition-colors ${
-                step === n ? "border-green-500 text-green-400" : "border-transparent text-gray-500 hover:text-gray-300"}`}>
-              <span className="hidden sm:inline">{n}. {label}</span>
-              <span className="sm:hidden">{n}</span>
-            </button>
-          ))}
+          <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {([
+              { n: 1 as const, label: "Source & Targets", hint: "Who to find" },
+              { n: 2 as const, label: isInvestorMode ? "Locations (Optional)" : "Locations", hint: isInvestorMode ? "Narrow by geography" : "Where to search" },
+              { n: 3 as const, label: "Settings & Launch", hint: "Quality & speed" },
+            ]).map(({ n, label, hint }) => {
+              const active = step === n;
+              const done = step > n;
+              return (
+                <button key={n} onClick={() => setStep(n)} data-testid={`tab-step-${n}`} className={`flex items-center gap-3 px-4 py-3 rounded-xl border text-left transition-all ${active ? "bg-[hsl(var(--primary)/0.12)] border-[hsl(var(--primary)/0.45)] text-[hsl(var(--foreground))] shadow-sm" : "bg-[hsl(var(--muted)/0.35)] border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--primary)/0.25)] hover:text-[hsl(var(--foreground))]"}`}>
+                  <span className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${active ? "bg-[hsl(var(--primary))] text-black" : done ? "bg-emerald-500/20 text-emerald-300" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]"}`}>{done ? "OK" : n}</span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium leading-tight">{label}</span>
+                    <span className="block text-[11px] opacity-70 leading-tight mt-0.5">{hint}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      <main className="max-w-3xl mx-auto px-3 py-5 space-y-5">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
 
         {/* ── STEP 1 ── */}
         {step === 1 && (
           <div className="space-y-5">
             {/* Source Picker */}
             <div className={card + " space-y-4"}>
-              <h2 className="text-sm font-semibold text-white">1. Choose Lead Source</h2>
+              <h2 className="text-sm font-semibold text-[hsl(var(--foreground))]">1. Choose Lead Source</h2>
               {SOURCE_GROUP_LABELS.map(({ group, label }) => {
                 const opts = SOURCE_OPTIONS.filter((o) => o.group === group);
                 if (opts.length === 0) return null;
                 return (
                   <div key={group} className="space-y-2">
-                    <p className="text-[11px] uppercase tracking-wider text-gray-500 font-semibold">{label}</p>
+                    <p className="text-[11px] uppercase tracking-wider text-[hsl(var(--muted-foreground))] font-semibold">{label}</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {opts.map((opt) => {
                         const active = sourceType === opt.id;
@@ -384,21 +386,21 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                             onClick={() => setSourceType(opt.id)}
                             className={`text-left p-3.5 rounded-xl border transition ${
                               active
-                                ? "bg-green-500/12 border-green-500/50 ring-1 ring-green-500/30"
-                                : "bg-gray-800/60 border-gray-700/80 hover:border-gray-600"
+                                ? "bg-[hsl(var(--primary)/0.12)] border-[hsl(var(--primary)/0.5)] ring-1 ring-[hsl(var(--primary)/0.3)]"
+                                : "bg-[hsl(var(--muted)/0.6)] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"
                             } ${opt.id === "all" ? "sm:col-span-2" : ""}`}
                           >
                             <div className="flex items-center justify-between gap-2 mb-1">
-                              <span className={`text-xs font-semibold ${active ? "text-green-300" : "text-white"}`}>
+                              <span className={`text-xs font-semibold ${active ? "text-[hsl(var(--primary))]" : "text-[hsl(var(--foreground))]"}`}>
                                 {opt.title}
                               </span>
                               <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                                active ? "bg-green-500/20 text-green-300" : "bg-gray-700 text-gray-400"
+                                active ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]"
                               }`}>
                                 {opt.badge}
                               </span>
                             </div>
-                            <p className="text-[11px] text-gray-400 leading-relaxed">{opt.desc}</p>
+                            <p className="text-[11px] text-[hsl(var(--muted-foreground))] leading-relaxed">{opt.desc}</p>
                           </button>
                         );
                       })}
@@ -413,12 +415,12 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
               {(sourceType === "web_investors" || sourceType === "nfx_signal" || sourceType === "vc_websites" || sourceType === "all") && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium text-gray-300">Investor Types</label>
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">Investor Types</label>
                     <div className="flex items-center gap-2 text-[11px]">
                       <button
                         type="button"
                         onClick={() => setSelectedInvestorTypes([...INVESTOR_TYPE_PRESETS])}
-                        className="text-green-400 hover:text-green-300 underline underline-offset-2"
+                        className="text-[hsl(var(--primary))] hover:text-[hsl(var(--primary))] underline underline-offset-2"
                       >
                         Select all
                       </button>
@@ -426,13 +428,13 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                       <button
                         type="button"
                         onClick={() => setSelectedInvestorTypes([])}
-                        className="text-gray-500 hover:text-gray-300 underline underline-offset-2"
+                        className="text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground)/0.85)] underline underline-offset-2"
                       >
                         Clear
                       </button>
                     </div>
                   </div>
-                  <p className="text-[11px] text-gray-500">
+                  <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
                     Pick every type to keep everything we find (angels, funds, accelerators, family offices…).
                     Pick a few to only keep those. {selectedInvestorTypes.length}/{INVESTOR_TYPE_PRESETS.length} selected.
                   </p>
@@ -446,7 +448,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                           data-testid={`investor-type-${tp}`}
                           onClick={() => toggleItem(selectedInvestorTypes, setSelectedInvestorTypes, tp)}
                           className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
-                            sel ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                            sel ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"
                           }`}
                         >
                           {tp}
@@ -459,9 +461,9 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
 
               {sourceType === "all" && (
                 <>
-                  <div className="space-y-2 pt-2 border-t border-gray-800">
-                    <label className="text-xs font-medium text-gray-300">
-                      Investor Sectors / Keywords <span className="text-gray-500">(comma-separated)</span>
+                  <div className="space-y-2 pt-2 border-t border-[hsl(var(--border))]">
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">
+                      Investor Sectors / Keywords <span className="text-[hsl(var(--muted-foreground))]">(comma-separated)</span>
                     </label>
                     <div className="flex flex-wrap gap-1 mb-1">
                       {SECTOR_PRESETS.map((tag) => (
@@ -469,7 +471,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                           key={tag}
                           type="button"
                           onClick={() => addQuickNiche(tag)}
-                          className="px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded text-[11px] transition"
+                          className="px-2 py-0.5 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted))] text-[hsl(var(--foreground)/0.85)] border border-[hsl(var(--border))] rounded text-[11px] transition"
                         >
                           + {tag}
                         </button>
@@ -485,7 +487,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                   </div>
 
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-gray-300">Target Funding Stages</label>
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">Target Funding Stages</label>
                     <div className="flex flex-wrap gap-1.5">
                       {STAGE_PRESETS.map((st) => {
                         const sel = selectedStages.includes(st);
@@ -495,7 +497,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                             type="button"
                             onClick={() => toggleItem(selectedStages, setSelectedStages, st)}
                             className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
-                              sel ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                              sel ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border-[hsl(var(--primary)/0.4)]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"
                             }`}
                           >
                             {st}
@@ -505,9 +507,9 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                     </div>
                   </div>
 
-                  <div className="space-y-1.5 pt-2 border-t border-gray-800">
-                    <label className="text-xs font-medium text-gray-300">
-                      Local Business Niches <span className="text-gray-500">(Google Maps part — optional, comma-separated)</span>
+                  <div className="space-y-1.5 pt-2 border-t border-[hsl(var(--border))]">
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">
+                      Local Business Niches <span className="text-[hsl(var(--muted-foreground))]">(Google Maps part — optional, comma-separated)</span>
                     </label>
                     <textarea
                       data-testid="input-business-niches"
@@ -529,7 +531,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
               {sourceType === "web_investors" && (
                 <>
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-gray-300">Target Funding Stages</label>
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">Target Funding Stages</label>
                     <div className="flex flex-wrap gap-1.5">
                       {STAGE_PRESETS.map((st) => {
                         const sel = selectedStages.includes(st);
@@ -539,7 +541,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                             type="button"
                             onClick={() => toggleItem(selectedStages, setSelectedStages, st)}
                             className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
-                              sel ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                              sel ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border-[hsl(var(--primary)/0.4)]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"
                             }`}
                           >
                             {st}
@@ -550,8 +552,8 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                   </div>
 
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-gray-300">
-                      Sectors / Investor Focus <span className="text-gray-500">(comma-separated)</span>
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">
+                      Sectors / Investor Focus <span className="text-[hsl(var(--muted-foreground))]">(comma-separated)</span>
                     </label>
                     <div className="flex flex-wrap gap-1 mb-1">
                       {SECTOR_PRESETS.map((tag) => (
@@ -559,7 +561,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                           key={tag}
                           type="button"
                           onClick={() => addQuickNiche(tag)}
-                          className="px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded text-[11px] transition"
+                          className="px-2 py-0.5 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted))] text-[hsl(var(--foreground)/0.85)] border border-[hsl(var(--border))] rounded text-[11px] transition"
                         >
                           + {tag}
                         </button>
@@ -579,7 +581,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
               {sourceType === "nfx_signal" && (
                 <>
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-gray-300">Investment Stages</label>
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">Investment Stages</label>
                     <div className="flex flex-wrap gap-1.5">
                       {STAGE_PRESETS.map((st) => {
                         const sel = selectedStages.includes(st);
@@ -589,7 +591,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                             type="button"
                             onClick={() => toggleItem(selectedStages, setSelectedStages, st)}
                             className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
-                              sel ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                              sel ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border-[hsl(var(--primary)/0.4)]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"
                             }`}
                           >
                             {st}
@@ -600,8 +602,8 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                   </div>
 
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-gray-300">
-                      Sectors / Keywords <span className="text-gray-500">(comma-separated)</span>
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">
+                      Sectors / Keywords <span className="text-[hsl(var(--muted-foreground))]">(comma-separated)</span>
                     </label>
                     <div className="flex flex-wrap gap-1 mb-1">
                       {SECTOR_PRESETS.map((tag) => (
@@ -609,7 +611,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                           key={tag}
                           type="button"
                           onClick={() => addQuickNiche(tag)}
-                          className="px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded text-[11px] transition"
+                          className="px-2 py-0.5 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted))] text-[hsl(var(--foreground)/0.85)] border border-[hsl(var(--border))] rounded text-[11px] transition"
                         >
                           + {tag}
                         </button>
@@ -624,16 +626,16 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                     />
                   </div>
 
-                  <div className="space-y-2 pt-2 border-t border-gray-800">
+                  <div className="space-y-2 pt-2 border-t border-[hsl(var(--border))]">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-medium text-gray-300">
-                        Specific NFX Signal Lists <span className="text-gray-500">({nfxLists.length} available)</span>
+                      <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">
+                        Specific NFX Signal Lists <span className="text-[hsl(var(--muted-foreground))]">({nfxLists.length} available)</span>
                       </label>
                       {selectedNfxSlugs.length > 0 && (
                         <button
                           type="button"
                           onClick={() => setSelectedNfxSlugs([])}
-                          className="text-[11px] text-gray-400 hover:text-white underline"
+                          className="text-[11px] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] underline"
                         >
                           Clear ({selectedNfxSlugs.length})
                         </button>
@@ -654,7 +656,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                             type="button"
                             onClick={() => toggleItem(selectedNfxSlugs, setSelectedNfxSlugs, l.slug)}
                             className={`px-2.5 py-1 rounded-lg text-[11px] border transition ${
-                              sel ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                              sel ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border-[hsl(var(--primary)/0.4)]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"
                             }`}
                           >
                             {l.title}
@@ -662,7 +664,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                         );
                       })}
                       {nfxLists.length === 0 && (
-                        <p className="text-xs text-gray-500 py-2">Loading NFX Signal lists (or match automatically by sectors & stages above)…</p>
+                        <p className="text-xs text-[hsl(var(--muted-foreground))] py-2">Loading NFX Signal lists (or match automatically by sectors & stages above)…</p>
                       )}
                     </div>
                   </div>
@@ -672,7 +674,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
               {sourceType === "linkedin_xray" && (
                 <>
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-gray-300">Target Roles / Titles</label>
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">Target Roles / Titles</label>
                     <div className="flex flex-wrap gap-1.5">
                       {ROLE_PRESETS.map((r) => {
                         const sel = selectedRoles.includes(r);
@@ -682,7 +684,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                             type="button"
                             onClick={() => toggleItem(selectedRoles, setSelectedRoles, r)}
                             className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
-                              sel ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"
+                              sel ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border-[hsl(var(--primary)/0.4)]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"
                             }`}
                           >
                             {r}
@@ -699,8 +701,8 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-gray-300">
-                      Industries / Keywords <span className="text-gray-500">(comma-separated)</span>
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">
+                      Industries / Keywords <span className="text-[hsl(var(--muted-foreground))]">(comma-separated)</span>
                     </label>
                     <textarea
                       data-testid="input-niches"
@@ -717,8 +719,8 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
               {sourceType === "vc_websites" && (
                 <>
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-gray-300">
-                      VC Firm URLs / Domains <span className="text-gray-500">(optional, one per line or comma-separated)</span>
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">
+                      VC Firm URLs / Domains <span className="text-[hsl(var(--muted-foreground))]">(optional, one per line or comma-separated)</span>
                     </label>
                     <textarea
                       placeholder={"nfx.com\nfirstround.com\na16z.com\nkhoslaventures.com"}
@@ -729,8 +731,8 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-gray-300">
-                      Or Auto-Discover VC Firms by Sector / Thesis <span className="text-gray-500">(comma-separated)</span>
+                    <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">
+                      Or Auto-Discover VC Firms by Sector / Thesis <span className="text-[hsl(var(--muted-foreground))]">(comma-separated)</span>
                     </label>
                     <input
                       data-testid="input-niches"
@@ -745,8 +747,8 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
 
               {sourceType === "google_maps" && (
                 <div className="space-y-1.5">
-                  <h2 className="text-sm font-semibold text-white">What business niches to scrape?</h2>
-                  <label className="text-xs text-gray-400">Niches <span className="text-gray-600">(comma-separated)</span></label>
+                  <h2 className="text-sm font-semibold text-[hsl(var(--foreground))]">What business niches to scrape?</h2>
+                  <label className="text-xs text-[hsl(var(--muted-foreground))]">Niches <span className="text-[hsl(var(--muted-foreground))]">(comma-separated)</span></label>
                   <textarea
                     data-testid="input-niches"
                     placeholder="plumbers, electricians, HVAC companies, dentists, roofers, landscaping, ..."
@@ -758,7 +760,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                   {niches.length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-1">
                       {niches.map((n) => (
-                        <span key={n} className="px-2 py-0.5 bg-green-500/20 text-green-300 border border-green-500/30 rounded text-xs">{n}</span>
+                        <span key={n} className="px-2 py-0.5 bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border border-green-500/30 rounded text-xs">{n}</span>
                       ))}
                     </div>
                   )}
@@ -766,13 +768,13 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
               )}
 
               {/* Target Volume */}
-              <div className="space-y-2 pt-2 border-t border-gray-800">
-                <label className="text-xs text-gray-400">Target leads</label>
+              <div className="space-y-2 pt-2 border-t border-[hsl(var(--border))]">
+                <label className="text-xs text-[hsl(var(--muted-foreground))]">Target leads</label>
                 <div className="flex flex-wrap gap-1.5 mb-2">
                   {VOLUME_PRESETS.map((v) => (
                     <button key={v} type="button" data-testid={`preset-${v}`} onClick={() => setTargetVolume(v)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${targetVolume === v
-                        ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"}`}>
+                        ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border-[hsl(var(--primary)/0.4)]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"}`}>
                       {v.toLocaleString()}
                     </button>
                   ))}
@@ -811,7 +813,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                   <button
                     type="button"
                     onClick={() => setStep(3)}
-                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium rounded-lg transition"
+                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-[hsl(var(--foreground))] text-xs font-medium rounded-lg transition"
                   >
                     Search Globally →
                   </button>
@@ -821,20 +823,20 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
 
             <div className={card + " space-y-3"}>
               <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-white">Select Countries</h2>
+                <h2 className="text-sm font-semibold text-[hsl(var(--foreground))]">Select Countries</h2>
                 {selectedCountries.length > 0 && (
-                  <span className="px-2 py-0.5 bg-green-500/20 text-green-300 border border-green-500/30 rounded text-xs">
+                  <span className="px-2 py-0.5 bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border border-green-500/30 rounded text-xs">
                     {selectedCountries.length} selected
                   </span>
                 )}
               </div>
               <div className="relative">
-                <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[hsl(var(--muted-foreground))]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                 </svg>
                 <input data-testid="input-country-search" placeholder="Search countries..."
                   value={countrySearch} onChange={(e) => setCountrySearch(e.target.value)}
-                  className="w-full pl-8 pr-3.5 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-500 text-xs focus:outline-none focus:ring-2 focus:ring-green-500/40 transition" />
+                  className="w-full pl-8 pr-3.5 py-2 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded-lg text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] text-xs focus:outline-none focus:ring-2 focus:ring-[hsl(var(--primary)/0.35)] transition" />
               </div>
               <div className="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto pr-1">
                 {filteredCountries.map((country) => {
@@ -842,7 +844,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                   return (
                     <button key={country} type="button" data-testid={`btn-country-${country}`} onClick={() => toggleCountry(country)}
                       className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${sel
-                        ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600"}`}>
+                        ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border-[hsl(var(--primary)/0.4)]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"}`}>
                       {sel && (
                         <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
@@ -858,48 +860,48 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
             {selectedCountries.length > 0 && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between px-1">
-                  <h3 className="text-sm font-semibold text-white">Cities</h3>
-                  <span className="text-xs text-gray-500">{allSelectedCities.length} selected total</span>
+                  <h3 className="text-sm font-semibold text-[hsl(var(--foreground))]">Cities</h3>
+                  <span className="text-xs text-[hsl(var(--muted-foreground))]">{allSelectedCities.length} selected total</span>
                 </div>
                 {selectedCountries.map((country) => {
                   const allCities = COUNTRY_CITIES[country] ?? [];
                   const selected = citySelection[country] ?? [];
                   const open = expandedCountry === country;
                   return (
-                    <div key={country} className="bg-gray-900 rounded-xl border border-gray-800 overflow-hidden">
+                    <div key={country} className="bg-[hsl(var(--card))] rounded-xl border border-[hsl(var(--border))] overflow-hidden">
                       <button type="button" data-testid={`btn-expand-${country}`} onClick={() => setExpandedCountry(open ? null : country)}
-                        className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-800/50 transition-colors">
+                        className="w-full flex items-center justify-between px-4 py-3 hover:bg-[hsl(var(--muted))]/50 transition-colors">
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-white">{country}</span>
+                          <span className="text-sm font-semibold text-[hsl(var(--foreground))]">{country}</span>
                           <span className={`px-1.5 py-0.5 rounded text-xs border ${selected.length > 0
-                            ? "bg-green-500/20 text-green-300 border-green-500/30" : "bg-gray-700 text-gray-400 border-gray-600"}`}>
+                            ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border-green-500/30" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-gray-600"}`}>
                             {selected.length}/{allCities.length}
                           </span>
                         </div>
-                        <svg className={`w-4 h-4 text-gray-500 transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <svg className={`w-4 h-4 text-[hsl(var(--muted-foreground))] transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                         </svg>
                       </button>
                       {open && (
-                        <div className="border-t border-gray-800 px-4 pb-4 pt-3 space-y-3">
+                        <div className="border-t border-[hsl(var(--border))] px-4 pb-4 pt-3 space-y-3">
                           <div className="relative">
                             <input
                               data-testid={`input-city-search-${country}`}
                               placeholder={`Search cities in ${country}…`}
                               value={citySearch[country] ?? ""}
                               onChange={(e) => setCitySearch((p) => ({ ...p, [country]: e.target.value }))}
-                              className="w-full px-3 py-1.5 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-600 text-xs focus:outline-none focus:ring-2 focus:ring-green-500/40 transition"
+                              className="w-full px-3 py-1.5 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded-lg text-[hsl(var(--foreground))] placeholder-gray-600 text-xs focus:outline-none focus:ring-2 focus:ring-[hsl(var(--primary)/0.35)] transition"
                             />
                           </div>
                           <div className="flex items-center gap-3 text-xs">
                             <button type="button" onClick={() => setCitySelection((p) => ({ ...p, [country]: [...allCities] }))}
-                              className="text-green-400 hover:text-green-300 underline underline-offset-2">All {allCities.length}</button>
+                              className="text-[hsl(var(--primary))] hover:text-[hsl(var(--primary))] underline underline-offset-2">All {allCities.length}</button>
                             <span className="text-gray-700">·</span>
                             <button type="button" onClick={() => setCitySelection((p) => ({ ...p, [country]: getDefaultCities(country) }))}
                               className="text-blue-400 hover:text-blue-300 underline underline-offset-2">Top 30</button>
                             <span className="text-gray-700">·</span>
                             <button type="button" onClick={() => setCitySelection((p) => ({ ...p, [country]: [] }))}
-                              className="text-gray-500 hover:text-gray-400 underline underline-offset-2">None</button>
+                              className="text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--muted-foreground))] underline underline-offset-2">None</button>
                           </div>
                           <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 max-h-64 overflow-y-auto">
                             {allCities
@@ -908,7 +910,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                                 const checked = selected.includes(city);
                                 return (
                                   <label key={city} className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg cursor-pointer text-xs select-none transition ${
-                                    checked ? "bg-green-500/10 text-green-300" : "text-gray-400 hover:bg-gray-800"}`}>
+                                    checked ? "bg-green-500/10 text-[hsl(var(--primary))]" : "text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))]"}`}>
                                     <input type="checkbox" checked={checked} onChange={() => toggleCity(country, city)}
                                       className="w-3 h-3 accent-green-500 shrink-0" />
                                     <span className="truncate">{city}</span>
@@ -925,7 +927,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
             )}
 
             <div className="flex gap-3">
-              <button type="button" onClick={() => setStep(1)} className="flex-1 py-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 font-medium rounded-lg text-sm border border-gray-700 transition">Back</button>
+              <button type="button" onClick={() => setStep(1)} className="flex-1 py-2.5 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted))] text-[hsl(var(--foreground)/0.85)] font-medium rounded-lg text-sm border border-[hsl(var(--border))] transition">Back</button>
               <button type="button" data-testid="btn-next-2" onClick={() => {
                 if (sourceType === "google_maps" && !allSelectedCities.length) {
                   showToast("Select at least one city", true);
@@ -936,7 +938,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                   return;
                 }
                 setStep(3);
-              }} className="flex-1 py-2.5 bg-green-600 hover:bg-green-700 text-white font-semibold rounded-lg text-sm transition">
+              }} className="flex-1 py-2.5 bg-[hsl(var(--primary))] hover:opacity-90 text-[hsl(var(--foreground))] font-semibold rounded-lg text-sm transition">
                 Continue to Settings →
               </button>
             </div>
@@ -947,46 +949,46 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
         {step === 3 && (
           <div className="space-y-5">
             <div className={card + " space-y-5"}>
-              <h2 className="text-sm font-semibold text-white">Scraping Settings</h2>
+              <h2 className="text-sm font-semibold text-[hsl(var(--foreground))]">Scraping Settings</h2>
 
               {sourceType === "google_maps" ? (
                 <>
                   <div className="space-y-2">
-                    <label className="text-xs text-gray-300 font-medium">Max Reviews Filter</label>
+                    <label className="text-xs text-[hsl(var(--foreground)/0.85)] font-medium">Max Reviews Filter</label>
                     <div className="flex items-start gap-3">
                       <input data-testid="input-max-reviews" type="number" min={0} max={100000} value={maxReviews}
                         onChange={(e) => setMaxReviews(Math.max(0, parseInt(e.target.value) || 0))}
                         className={inputCls + " w-28 shrink-0"} />
-                      <p className="text-xs text-gray-500 leading-relaxed mt-1">
+                      <p className="text-xs text-[hsl(var(--muted-foreground))] leading-relaxed mt-1">
                         Only scrapes businesses with{" "}
-                        <span className="text-gray-300">{maxReviews > 0 ? `≤ ${maxReviews} reviews` : "any number of reviews"}</span>.
+                        <span className="text-[hsl(var(--foreground)/0.85)]">{maxReviews > 0 ? `≤ ${maxReviews} reviews` : "any number of reviews"}</span>.
                       </p>
                     </div>
                     <div className="flex gap-1.5 flex-wrap">
                       {[20, 40, 100, 0].map((v) => (
                         <button key={v} type="button" onClick={() => setMaxReviews(v)}
                           className={`px-2.5 py-1 rounded text-xs border transition ${maxReviews === v
-                            ? "bg-green-500/20 text-green-300 border-green-500/40" : "bg-gray-800 text-gray-500 border-gray-700 hover:border-gray-600"}`}>
+                            ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border-[hsl(var(--primary)/0.4)]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"}`}>
                           {v === 0 ? "No limit" : `≤ ${v} reviews`}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-4 border-t border-gray-800">
+                  <div className="flex items-center justify-between pt-4 border-t border-[hsl(var(--border))]">
                     <div>
-                      <p className="text-sm font-medium text-white">Include Phone Numbers</p>
-                      <p className="text-xs text-gray-500 mt-0.5">Business numbers from Google Maps, plus direct/mobile numbers found on the website.</p>
+                      <p className="text-sm font-medium text-[hsl(var(--foreground))]">Include Phone Numbers</p>
+                      <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">Business numbers from Google Maps, plus direct/mobile numbers found on the website.</p>
                     </div>
                     <button type="button" data-testid="switch-phone" onClick={() => setIncludePhone(!includePhone)}
-                      className={`relative w-10 h-6 rounded-full transition-colors ${includePhone ? "bg-green-500" : "bg-gray-700"}`}>
+                      className={`relative w-10 h-6 rounded-full transition-colors ${includePhone ? "bg-green-500" : "bg-[hsl(var(--muted))]"}`}>
                       <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${includePhone ? "translate-x-5" : "translate-x-1"}`} />
                     </button>
                   </div>
 
-                  <div className="pt-4 border-t border-gray-800">
-                    <p className="text-sm font-medium text-white">People-First Contact Enrichment</p>
-                    <p className="text-xs text-gray-500 mt-0.5">
+                  <div className="pt-4 border-t border-[hsl(var(--border))]">
+                    <p className="text-sm font-medium text-[hsl(var(--foreground))]">People-First Contact Enrichment</p>
+                    <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">
                       Every lead with a website is scanned for the owner/founder&apos;s real name and role, a direct phone,
                       the founding year / years in business, and the most personal email available. Named mailboxes always
                       beat info@, and guesses are only used when the site publishes nothing better.
@@ -997,72 +999,72 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                 <>
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="text-sm font-medium text-white">Only Investors With &ldquo;Pitch Us&rdquo; / Application Form</p>
-                      <p className="text-xs text-gray-500 mt-0.5">
-                        Checks each investor site for <code className="text-gray-300">/pitch</code>, <code className="text-gray-300">/apply</code>, Typeform, Airtable, Google Forms, DocSend, or Tally and filters to firms you can pitch directly.
+                      <p className="text-sm font-medium text-[hsl(var(--foreground))]">Only Investors With &ldquo;Pitch Us&rdquo; / Application Form</p>
+                      <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">
+                        Checks each investor site for <code className="text-[hsl(var(--foreground)/0.85)]">/pitch</code>, <code className="text-[hsl(var(--foreground)/0.85)]">/apply</code>, Typeform, Airtable, Google Forms, DocSend, or Tally and filters to firms you can pitch directly.
                       </p>
                     </div>
                     <button type="button" onClick={() => setOnlyWithPitchForm(!onlyWithPitchForm)}
-                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${onlyWithPitchForm ? "bg-green-500" : "bg-gray-700"}`}>
+                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${onlyWithPitchForm ? "bg-green-500" : "bg-[hsl(var(--muted))]"}`}>
                       <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${onlyWithPitchForm ? "translate-x-5" : "translate-x-1"}`} />
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between pt-4 border-t border-gray-800">
+                  <div className="flex items-center justify-between pt-4 border-t border-[hsl(var(--border))]">
                     <div>
-                      <p className="text-sm font-medium text-white">Only Investors That Accept Global Founders</p>
-                      <p className="text-xs text-gray-500 mt-0.5">
+                      <p className="text-sm font-medium text-[hsl(var(--foreground))]">Only Investors That Accept Global Founders</p>
+                      <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">
                         Reads each investor&apos;s site copy and skips funds that clearly only back founders from their own
                         country/region. Everything else (global &amp; unstated) is kept and tagged on the lead.
                       </p>
                     </div>
                     <button type="button" data-testid="switch-global-founders" onClick={() => setOnlyGlobalFounders(!onlyGlobalFounders)}
-                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${onlyGlobalFounders ? "bg-green-500" : "bg-gray-700"}`}>
+                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${onlyGlobalFounders ? "bg-green-500" : "bg-[hsl(var(--muted))]"}`}>
                       <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${onlyGlobalFounders ? "translate-x-5" : "translate-x-1"}`} />
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between pt-4 border-t border-gray-800">
+                  <div className="flex items-center justify-between pt-4 border-t border-[hsl(var(--border))]">
                     <div>
-                      <p className="text-sm font-medium text-white">Check Emails via DNS MX + SMTP (No AI)</p>
-                      <p className="text-xs text-gray-500 mt-0.5">
-                        Verifies domain MX servers and runs an SMTP <code className="text-gray-300">RCPT TO</code> check (with catch-all detection &amp; safe MX fallback).
+                      <p className="text-sm font-medium text-[hsl(var(--foreground))]">Check Emails via DNS MX + SMTP (No AI)</p>
+                      <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">
+                        Verifies domain MX servers and runs an SMTP <code className="text-[hsl(var(--foreground)/0.85)]">RCPT TO</code> check (with catch-all detection &amp; safe MX fallback).
                       </p>
                     </div>
                     <button type="button" onClick={() => setVerifySmtp(!verifySmtp)}
-                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${verifySmtp ? "bg-green-500" : "bg-gray-700"}`}>
+                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${verifySmtp ? "bg-green-500" : "bg-[hsl(var(--muted))]"}`}>
                       <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${verifySmtp ? "translate-x-5" : "translate-x-1"}`} />
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between pt-4 border-t border-gray-800">
+                  <div className="flex items-center justify-between pt-4 border-t border-[hsl(var(--border))]">
                     <div>
-                      <p className="text-sm font-medium text-white">Smart Email Pattern Fallback</p>
-                      <p className="text-xs text-gray-500 mt-0.5">
+                      <p className="text-sm font-medium text-[hsl(var(--foreground))]">Smart Email Pattern Fallback</p>
+                      <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">
                         If a partner email is not published on the firm&apos;s site, tests/derives{" "}
-                        <code className="text-gray-300">first.last@firm.com</code> when the domain has active MX mail servers.
+                        <code className="text-[hsl(var(--foreground)/0.85)]">first.last@firm.com</code> when the domain has active MX mail servers.
                       </p>
                     </div>
                     <button type="button" onClick={() => setIncludeEmailPatterns(!includeEmailPatterns)}
-                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${includeEmailPatterns ? "bg-green-500" : "bg-gray-700"}`}>
+                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${includeEmailPatterns ? "bg-green-500" : "bg-[hsl(var(--muted))]"}`}>
                       <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${includeEmailPatterns ? "translate-x-5" : "translate-x-1"}`} />
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between pt-4 border-t border-gray-800">
+                  <div className="flex items-center justify-between pt-4 border-t border-[hsl(var(--border))]">
                     <div>
-                      <p className="text-sm font-medium text-white">
+                      <p className="text-sm font-medium text-[hsl(var(--foreground))]">
                         Optional AI Profile Enrichment{" "}
-                        <span className={`ml-1.5 px-1.5 py-0.5 rounded text-[10px] ${aiConfigured ? "bg-green-500/20 text-green-300" : "bg-gray-800 text-gray-500"}`}>
+                        <span className={`ml-1.5 px-1.5 py-0.5 rounded text-[10px] ${aiConfigured ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]"}`}>
                           {aiConfigured ? "API Key Active" : "Not Needed / Off"}
                         </span>
                       </p>
-                      <p className="text-xs text-gray-500 mt-0.5">
+                      <p className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">
                         All scraping, pitch-form detection, and email checks work 100% without AI. Enable only if you want AI-rewritten thesis summaries.
                       </p>
                     </div>
                     <button type="button" onClick={() => setAiEnrich(!aiEnrich)}
-                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${aiEnrich ? "bg-green-500" : "bg-gray-700"}`}>
+                      className={`relative w-10 h-6 rounded-full shrink-0 ml-3 transition-colors ${aiEnrich ? "bg-green-500" : "bg-[hsl(var(--muted))]"}`}>
                       <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${aiEnrich ? "translate-x-5" : "translate-x-1"}`} />
                     </button>
                   </div>
@@ -1075,7 +1077,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
             </div>
 
             <div className={card}>
-              <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Launch Summary</h3>
+              <h3 className="text-xs font-semibold text-[hsl(var(--muted-foreground))] uppercase tracking-wider mb-3">Launch Summary</h3>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-y-3 gap-x-4 text-sm">
                 {[
                   ["Source", SOURCE_OPTIONS.find((s) => s.id === sourceType)?.title ?? sourceType],
@@ -1107,17 +1109,17 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                     : []),
                 ].map(([label, value]) => (
                   <div key={label as string}>
-                    <p className="text-gray-500 text-xs">{label}</p>
-                    <p className="text-white font-semibold truncate">{value}</p>
+                    <p className="text-[hsl(var(--muted-foreground))] text-xs">{label}</p>
+                    <p className="text-[hsl(var(--foreground))] font-semibold truncate">{value}</p>
                   </div>
                 ))}
               </div>
             </div>
 
             <div className="flex gap-3">
-              <button type="button" onClick={() => setStep(2)} className="flex-1 py-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 font-medium rounded-lg text-sm border border-gray-700 transition">Back</button>
+              <button type="button" onClick={() => setStep(2)} className="flex-1 py-2.5 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted))] text-[hsl(var(--foreground)/0.85)] font-medium rounded-lg text-sm border border-[hsl(var(--border))] transition">Back</button>
               <button type="button" data-testid="btn-launch" onClick={launch} disabled={launching}
-                className="flex-1 py-2.5 bg-green-600 hover:bg-green-700 text-white font-semibold rounded-lg text-sm transition disabled:opacity-50 disabled:cursor-not-allowed">
+                className="flex-1 py-2.5 bg-[hsl(var(--primary))] hover:opacity-90 text-[hsl(var(--foreground))] font-semibold rounded-lg text-sm transition disabled:opacity-50 disabled:cursor-not-allowed">
                 {launching ? "Launching…" : "🚀 Launch Scrape"}
               </button>
             </div>

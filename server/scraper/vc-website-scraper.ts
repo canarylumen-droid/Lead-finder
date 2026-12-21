@@ -337,7 +337,7 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
         }
       }
 
-      const discLimit = pLimit(4);
+      const discLimit = pLimit(6);
       await Promise.all(
         queries.slice(0, 20).map((q) =>
           discLimit(async () => {
@@ -353,8 +353,8 @@ export async function runVcWebsiteScrape(config: VcWebsitesConfig): Promise<void
 
     console.log(`[vc-sites] session=${sessionId} | firms=${targetOrigins.size} | target=${targetVolume}`);
 
-    const siteLimit = pLimit(8);
-    const emailLimit = pLimit(25);
+    const siteLimit = pLimit(12);
+    const emailLimit = pLimit(60);
     const nicheLabel = niches[0] || "VC Firm";
     const defaultCity = cities[0] || "Global";
     const defaultCountry = cities[0] ? (cityCountryMap[cities[0]] ?? "Global") : "Global";

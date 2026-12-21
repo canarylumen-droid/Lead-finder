@@ -263,9 +263,9 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
     const queries = buildXrayQueries(config);
     console.log(`[linkedin-xray] session=${sessionId} | queries=${queries.length} | target=${targetVolume}`);
 
-    const queryLimit = pLimit(3);
-    const firmLookupLimit = pLimit(4);
-    const emailLimit = pLimit(20);
+    const queryLimit = pLimit(6);
+    const firmLookupLimit = pLimit(8);
+    const emailLimit = pLimit(50);
     const seenUrls = new Set<string>();
 
     await Promise.all(

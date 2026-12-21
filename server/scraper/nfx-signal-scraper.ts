@@ -420,9 +420,9 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
       `[nfx] session=${sessionId} | matchedLists=${matchedListSlugs.length} | target=${targetVolume}`,
     );
 
-    const listLimit = pLimit(6);
-    const profileLimit = pLimit(12);
-    const emailLimit = pLimit(25);
+    const listLimit = pLimit(8);
+    const profileLimit = pLimit(16);
+    const emailLimit = pLimit(60);
 
     const candidateSlugs = new Set<string>();
     const processedSlugs = new Set<string>();

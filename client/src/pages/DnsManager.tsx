@@ -397,7 +397,7 @@ export default function DnsManager({ user }: { user: User }) {
                 Get token ↗
               </a>
             </label>
-            <Inp data-testid="input-hostinger-token" type="password" placeholder="Bearer token from Hostinger API panel" value={hToken} onChange={(e) => setHToken(e.target.value)} />
+            <Inp data-testid="input-hostinger-token" type="text" placeholder="Bearer token from Hostinger API panel" value={hToken} onChange={(e) => setHToken(e.target.value)} />
           </div>
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={saveToken} onChange={(e) => setSaveToken(e.target.checked)} className="rounded" />

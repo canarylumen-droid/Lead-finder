@@ -516,7 +516,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     { label: "Emails Found",    value: animEmails,         sub: pct(stats.totalEmails, stats.totalLeads) + " rate",      color: "text-blue-400",    bg: "bg-blue-500/10"    },
     { label: "Verified Emails", value: stats.verifiedEmails, sub: pct(stats.verifiedEmails, stats.totalEmails) + " verified", color: "text-emerald-400", bg: "bg-emerald-500/10" },
     { label: "Phones Found",    value: animPhones,         sub: pct(stats.totalPhones, stats.totalLeads) + " rate",      color: "text-purple-400",  bg: "bg-purple-500/10"  },
-    { label: "Active Scrapes",  value: activeSessions.length + pausedList.length, sub: sessions.filter((s) => s.status === "completed").length + " completed", color: activeSessions.length > 0 ? "text-yellow-400" : "text-gray-500", bg: activeSessions.length > 0 ? "bg-yellow-500/10" : "bg-gray-800" },
+    { label: "Active Scrapes",  value: activeSessions.length + pausedList.length, sub: sessions.filter((s) => s.status === "completed").length + " completed", color: activeSessions.length > 0 ? "text-yellow-400" : "text-[hsl(var(--muted-foreground))]", bg: activeSessions.length > 0 ? "bg-yellow-500/10" : "bg-[hsl(var(--muted))]" },
   ] : [];
 
   const statusColor = (s: Session["status"]) =>
@@ -525,19 +525,19 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     s === "running" ? "bg-yellow-400 animate-pulse" : s === "paused" ? "bg-blue-400" : s === "completed" ? "bg-green-400" : "bg-red-400";
 
   return (
-    <div className="min-h-screen bg-gray-950 text-gray-100 flex flex-col">
+    <div className="min-h-screen bg-[hsl(var(--background))] text-gray-100 flex flex-col">
 
       {/* Header */}
-      <header className="sticky top-0 z-50 bg-gray-900/95 backdrop-blur border-b border-gray-800 px-3 py-2.5 shrink-0">
+      <header className="sticky top-0 z-50 bg-[hsl(var(--card))]/95 backdrop-blur border-b border-[hsl(var(--border))] px-3 py-2.5 shrink-0">
         <div className="max-w-7xl mx-auto flex items-center gap-2">
           <div className="flex items-center gap-2 shrink-0">
             <div className="w-7 h-7 bg-green-500 rounded-lg flex items-center justify-center">
-              <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-4 h-4 text-[hsl(var(--foreground))]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/>
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/>
               </svg>
             </div>
-            <span className="font-bold text-white text-sm hidden sm:block">Lead Finder</span>
+            <span className="font-bold text-[hsl(var(--foreground))] text-sm hidden sm:block">Lead Finder</span>
           </div>
 
           {activeSessions.length > 0 && (
@@ -556,23 +556,23 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
           <div className="ml-auto flex items-center gap-1.5">
             {serverIp && (
               <span data-testid="text-server-ip"
-                className="hidden md:flex items-center gap-1 px-2 py-1 bg-gray-800 border border-gray-700 rounded-lg text-xs text-gray-400 font-mono">
+                className="hidden md:flex items-center gap-1 px-2 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded-lg text-xs text-[hsl(var(--muted-foreground))] font-mono">
                 <svg className="w-3 h-3 text-green-400 shrink-0" fill="currentColor" viewBox="0 0 20 20">
                   <circle cx="10" cy="10" r="3"/>
                 </svg>
                 {serverIp}
               </span>
             )}
-            <span className="text-gray-500 text-xs hidden lg:block truncate max-w-[160px]">{user.email}</span>
+            <span className="text-[hsl(var(--muted-foreground))] text-xs hidden lg:block truncate max-w-[160px]">{user.email}</span>
             <button onClick={onNewScrape} data-testid="btn-new-scrape"
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-green-600 hover:bg-green-700 text-white text-xs font-semibold rounded-lg transition">
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-green-600 hover:bg-green-700 text-[hsl(var(--foreground))] text-xs font-semibold rounded-lg transition">
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4"/>
               </svg>
               <span className="hidden sm:inline">New Scrape</span>
             </button>
             <button onClick={() => exportAll(true)} disabled={exporting} data-testid="btn-export-emails"
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-green-700 hover:bg-green-600 text-white text-xs rounded-lg border border-green-600 transition disabled:opacity-50">
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-green-700 hover:bg-green-600 text-[hsl(var(--foreground))] text-xs rounded-lg border border-green-600 transition disabled:opacity-50">
               <svg className={`w-3.5 h-3.5 ${exporting ? "animate-spin" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 {exporting
                   ? <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -581,14 +581,14 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
               <span className="hidden sm:inline">Export Emails</span>
             </button>
             <button onClick={() => exportAll(false)} disabled={exporting} data-testid="btn-export-all"
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs rounded-lg border border-gray-700 transition disabled:opacity-50">
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg border border-[hsl(var(--border))] transition disabled:opacity-50">
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
               </svg>
               <span className="hidden sm:inline">Export All</span>
             </button>
             <button onClick={onLogout} data-testid="btn-logout"
-              className="p-1.5 text-gray-500 hover:text-white bg-gray-800 hover:bg-gray-700 rounded-lg border border-gray-700 transition">
+              className="p-1.5 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] bg-[hsl(var(--muted))] hover:bg-gray-700 rounded-lg border border-[hsl(var(--border))] transition">
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
               </svg>
@@ -604,7 +604,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
             {kpis.map(({ label, value, sub, color, bg }) => (
               <div key={label} className={`${bg} rounded-xl border border-white/5 px-3 py-3`}>
-                <p className="text-xs text-gray-500 truncate mb-1">{label}</p>
+                <p className="text-xs text-[hsl(var(--muted-foreground))] truncate mb-1">{label}</p>
                 <p className={`text-lg font-bold ${color} leading-none tabular-nums`}>{fmt(typeof value === "number" ? value : 0)}</p>
                 <p className="text-xs text-gray-600 mt-0.5 truncate">{sub}</p>
               </div>
@@ -614,7 +614,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
         {/* Live Speedometer Panel */}
         {gaugeSession && (
-          <div className="bg-gray-900 border border-gray-800 rounded-xl px-4 py-3">
+          <div className="bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-xl px-4 py-3">
             <div className="flex items-start gap-4">
 
               {/* Animated SVG speedometer */}
@@ -627,20 +627,20 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   <span className={`text-xs font-bold ${statusColor(gaugeSession.status)}`}>
                     {gaugeSession.status === "paused" ? "PAUSED" : "SCRAPING"}
                   </span>
-                  <span className="text-xs text-gray-300 font-medium truncate">
+                  <span className="text-xs text-[hsl(var(--foreground)/0.85)] font-medium truncate">
                     {(gaugeSession.niches ?? []).slice(0, 3).join(", ")}
                   </span>
                   <span className="text-xs text-gray-600">·</span>
-                  <span className="text-xs text-gray-500">{(gaugeSession.countries ?? []).join(", ")}</span>
+                  <span className="text-xs text-[hsl(var(--muted-foreground))]">{(gaugeSession.countries ?? []).join(", ")}</span>
                 </div>
 
                 {/* Progress bar */}
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-xs text-gray-500">
+                  <div className="flex items-center justify-between text-xs text-[hsl(var(--muted-foreground))]">
                     <span className="tabular-nums">{fmt(gaugeSession.leadsCount)} / {fmt(gaugeSession.targetVolume)} leads</span>
                     <span className="text-gray-600 tabular-nums">ETA {etaStr(remaining, lpm)}</span>
                   </div>
-                  <div className="h-2 bg-gray-800 rounded-full overflow-hidden relative">
+                  <div className="h-2 bg-[hsl(var(--muted))] rounded-full overflow-hidden relative">
                     <div
                       className="h-full rounded-full"
                       style={{
@@ -732,7 +732,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
           {/* Session sidebar */}
           <div className="w-60 shrink-0 space-y-2 hidden md:block">
-            <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wider px-1">Sessions</h2>
+            <h2 className="text-xs font-semibold text-[hsl(var(--muted-foreground))] uppercase tracking-wider px-1">Sessions</h2>
             {sessions.length === 0 && !loading && (
               <p className="text-xs text-gray-600 px-1">No sessions yet — start a scrape!</p>
             )}
@@ -742,7 +742,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                 return (
                   <button key={s.id} data-testid={`session-${s.id}`} onClick={() => selectSession(s.id)}
                     className={`w-full text-left rounded-xl border px-3 py-2.5 transition-all ${
-                      selectedId === s.id ? "border-green-500/50 bg-green-500/8" : "border-gray-800 bg-gray-900/60 hover:border-gray-700"}`}>
+                      selectedId === s.id ? "border-green-500/50 bg-green-500/8" : "border-[hsl(var(--border))] bg-[hsl(var(--card))]/60 hover:border-[hsl(var(--border))]"}`}>
                     <div className="flex items-center justify-between mb-1">
                       <div className="flex items-center gap-1.5">
                         <span className={`w-1.5 h-1.5 rounded-full ${statusDot(s.status)}`} />
@@ -757,17 +757,17 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       </div>
                       <span className="text-xs text-gray-600">{timeAgo(s.startedAt)}</span>
                     </div>
-                    <p className="text-xs text-gray-300 font-medium truncate">
+                    <p className="text-xs text-[hsl(var(--foreground)/0.85)] font-medium truncate">
                       {(s.niches ?? []).slice(0, 2).join(", ")}{(s.niches ?? []).length > 2 ? " …" : ""}
                     </p>
                     <p className="text-xs text-gray-600 truncate mt-0.5">{(s.countries ?? []).join(", ")}</p>
                     <div className="flex items-center gap-2 mt-1.5">
-                      <span className="text-xs text-white font-bold tabular-nums">{fmt(s.leadsCount)}</span>
+                      <span className="text-xs text-[hsl(var(--foreground))] font-bold tabular-nums">{fmt(s.leadsCount)}</span>
                       <span className="text-xs text-gray-600">leads</span>
                       <span className="text-xs text-blue-400 tabular-nums">{fmt(s.emailCount)} em</span>
                     </div>
                     {(s.status === "running" || s.status === "paused") && (
-                      <div className="mt-1.5 h-1 bg-gray-800 rounded-full overflow-hidden">
+                      <div className="mt-1.5 h-1 bg-[hsl(var(--muted))] rounded-full overflow-hidden">
                         <div className="h-full bg-green-500 rounded-full" style={{ width: `${pctDone}%`, transition: "width 0.7s ease" }} />
                       </div>
                     )}
@@ -780,7 +780,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                         data-testid={`btn-restart-${s.id}`}
                         disabled={!!actionLoading}
                         onClick={(e) => { e.stopPropagation(); sessionAction(s.id, "restart"); }}
-                        className="mt-1.5 flex items-center gap-1 px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white text-xs rounded border border-gray-700 transition disabled:opacity-40"
+                        className="mt-1.5 flex items-center gap-1 px-2 py-0.5 bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] text-xs rounded border border-[hsl(var(--border))] transition disabled:opacity-40"
                       >
                         <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -801,7 +801,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
             <div className="md:hidden">
               <select data-testid="select-session" value={selectedId ?? ""}
                 onChange={(e) => e.target.value && selectSession(Number(e.target.value))}
-                className="w-full bg-gray-800 border border-gray-700 text-white text-xs rounded-lg px-3 py-2">
+                className="w-full bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-[hsl(var(--foreground))] text-xs rounded-lg px-3 py-2">
                 <option value="">Select a session…</option>
                 {sessions.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -815,17 +815,17 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
             {sessions.length > 0 && (
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 max-w-sm">
-                  <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[hsl(var(--muted-foreground))]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
                   </svg>
                   <input data-testid="input-search"
                     placeholder="Search name, firm, role, email, sector…"
                     value={searchQ}
                     onChange={(e) => setSearchQ(e.target.value)}
-                    className="w-full pl-8 pr-7 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-600 text-xs focus:outline-none focus:ring-2 focus:ring-green-500/40 transition"
+                    className="w-full pl-8 pr-7 py-2 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded-lg text-[hsl(var(--foreground))] placeholder-gray-600 text-xs focus:outline-none focus:ring-2 focus:ring-green-500/40 transition"
                   />
                   {searchQ && (
-                    <button onClick={() => setSearchQ("")} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300">
+                    <button onClick={() => setSearchQ("")} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground)/0.85)]">
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/>
                       </svg>
@@ -833,7 +833,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   )}
                 </div>
                 {isSearchMode && (
-                  <span className="text-xs text-gray-500 shrink-0">{searchLoading ? "…" : fmt(searchTotal) + " results"}</span>
+                  <span className="text-xs text-[hsl(var(--muted-foreground))] shrink-0">{searchLoading ? "…" : fmt(searchTotal) + " results"}</span>
                 )}
                 {selectedSession && !isSearchMode && (
                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
@@ -841,7 +841,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       data-testid={`select-investor-type-${selectedSession.id}`}
                       value={investorTypeFilter}
                       onChange={(e) => changeInvestorTypeFilter(e.target.value)}
-                      className="px-2 py-2 bg-gray-800 border border-gray-700 text-gray-300 text-xs rounded-lg focus:outline-none focus:ring-1 focus:ring-green-500/40"
+                      className="px-2 py-2 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg focus:outline-none focus:ring-1 focus:ring-green-500/40"
                     >
                       <option value="">All Investor Types</option>
                       <option value="VC">VC Firm</option>
@@ -859,7 +859,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       value={geoFocusFilter}
                       onChange={(e) => changeGeoFocusFilter(e.target.value)}
                       title="Filter by whether the investor accepts founders from outside their own region"
-                      className="px-2 py-2 bg-gray-800 border border-gray-700 text-gray-300 text-xs rounded-lg focus:outline-none focus:ring-1 focus:ring-green-500/40"
+                      className="px-2 py-2 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg focus:outline-none focus:ring-1 focus:ring-green-500/40"
                     >
                       <option value="">Any Geo</option>
                       <option value="global">🌍 Accepts Global Founders</option>
@@ -873,7 +873,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
                         hasEmailOnly
                           ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
-                          : "bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white border-gray-700"
+                          : "bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
                       }`}
                     >
                       <span>Emails Only</span>
@@ -886,7 +886,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
                         contactOnly
                           ? "bg-teal-500/20 text-teal-300 border-teal-500/40"
-                          : "bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white border-gray-700"
+                          : "bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
                       }`}
                     >
                       <span>People Only</span>
@@ -898,7 +898,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
                         pitchFormOnly
                           ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
-                          : "bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white border-gray-700"
+                          : "bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
                       }`}
                     >
                       <span>Pitch Form Only</span>
@@ -908,7 +908,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       data-testid={`btn-verify-emails-${selectedSession.id}`}
                       disabled={verifyingEmails}
                       onClick={() => verifySessionEmails(selectedSession.id)}
-                      className="flex items-center gap-1 px-2.5 py-2 bg-emerald-700/80 hover:bg-emerald-600 text-white text-xs rounded-lg border border-emerald-600/70 transition disabled:opacity-50"
+                      className="flex items-center gap-1 px-2.5 py-2 bg-emerald-700/80 hover:bg-emerald-600 text-[hsl(var(--foreground))] text-xs rounded-lg border border-emerald-600/70 transition disabled:opacity-50"
                     >
                       <span>{verifyingEmails ? "Checking…" : "Check Emails"}</span>
                     </button>
@@ -918,13 +918,13 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       disabled={enrichingContacts}
                       onClick={() => enrichContacts(selectedSession.id)}
                       title="Scan each website for the owner's name, direct phone, founding year and personal email"
-                      className="flex items-center gap-1 px-2.5 py-2 bg-teal-700/80 hover:bg-teal-600 text-white text-xs rounded-lg border border-teal-600/70 transition disabled:opacity-50"
+                      className="flex items-center gap-1 px-2.5 py-2 bg-teal-700/80 hover:bg-teal-600 text-[hsl(var(--foreground))] text-xs rounded-lg border border-teal-600/70 transition disabled:opacity-50"
                     >
                       <span>{enrichingContacts ? "Enriching…" : "Enrich Contacts"}</span>
                     </button>
                     <button data-testid={`btn-csv-email-${selectedSession.id}`}
                       onClick={() => downloadCSV(selectedSession.id, true)}
-                      className="flex items-center gap-1 px-2.5 py-2 bg-green-700 hover:bg-green-600 text-white text-xs rounded-lg border border-green-600 transition">
+                      className="flex items-center gap-1 px-2.5 py-2 bg-green-700 hover:bg-green-600 text-[hsl(var(--foreground))] text-xs rounded-lg border border-green-600 transition">
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
                       </svg>
@@ -932,7 +932,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                     </button>
                     <button data-testid={`btn-csv-${selectedSession.id}`}
                       onClick={() => downloadCSV(selectedSession.id, false)}
-                      className="flex items-center gap-1 px-2.5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white text-xs rounded-lg border border-gray-700 transition">
+                      className="flex items-center gap-1 px-2.5 py-2 bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] text-xs rounded-lg border border-[hsl(var(--border))] transition">
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
                       </svg>
@@ -954,7 +954,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   {(verifySummary.smtpVerified > 0 || verifySummary.catchAll > 0) ? ")" : ""},{" "}
                   <strong>{verifySummary.invalid}</strong> invalid.
                 </span>
-                <button type="button" onClick={() => setVerifySummary(null)} className="text-emerald-300 hover:text-white">
+                <button type="button" onClick={() => setVerifySummary(null)} className="text-emerald-300 hover:text-[hsl(var(--foreground))]">
                   Dismiss
                 </button>
               </div>
@@ -970,7 +970,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   <strong>{enrichSummary.founded}</strong> founding years,{" "}
                   <strong>{enrichSummary.emails}</strong> personal emails.
                 </span>
-                <button type="button" onClick={() => setEnrichSummary(null)} className="text-teal-300 hover:text-white">
+                <button type="button" onClick={() => setEnrichSummary(null)} className="text-teal-300 hover:text-[hsl(var(--foreground))]">
                   Dismiss
                 </button>
               </div>
@@ -978,7 +978,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
             {/* Session meta */}
             {selectedSession && !isSearchMode && (
-              <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[hsl(var(--muted-foreground))]">
                 <span className={`px-2 py-0.5 rounded font-medium ${
                   selectedSession.status === "running"   ? "bg-yellow-500/20 text-yellow-400" :
                   selectedSession.status === "paused"    ? "bg-blue-500/20 text-blue-400"     :
@@ -987,7 +987,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                 }`}>
                   {selectedSession.status}
                 </span>
-                <span className="text-gray-400 font-medium">{(selectedSession.niches ?? []).join(", ")}</span>
+                <span className="text-[hsl(var(--muted-foreground))] font-medium">{(selectedSession.niches ?? []).join(", ")}</span>
                 <span className="text-gray-700">·</span>
                 <span>{(selectedSession.countries ?? []).join(", ")}</span>
                 <span className="text-gray-700">·</span>
@@ -1004,14 +1004,14 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/>
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/>
                 </svg>
-                <p className="text-gray-500 text-sm font-medium">Select a session to view leads</p>
+                <p className="text-[hsl(var(--muted-foreground))] text-sm font-medium">Select a session to view leads</p>
                 <p className="text-gray-700 text-xs mt-1">Or search above to find any lead</p>
               </div>
             )}
 
             {/* Lead table */}
             {(selectedId !== null || isSearchMode) && (
-              <div className="overflow-x-auto rounded-xl border border-gray-800 bg-gray-900">
+              <div className="overflow-x-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
                 {(leadsLoading && !isSearchMode) || (searchLoading && isSearchMode) ? (
                   <div className="flex items-center justify-center py-16 text-gray-600 text-sm gap-2">
                     <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -1031,7 +1031,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                 ) : (selectedSession?.sourceType && selectedSession.sourceType !== "google_maps") || displayLeads.some((l) => l.sourceType && l.sourceType !== "google_maps") ? (
                   <table className="w-full text-xs">
                     <thead>
-                      <tr className="border-b border-gray-800/80 text-left">
+                      <tr className="border-b border-[hsl(var(--border))]/80 text-left">
                         {[
                           ["Investor / Lead", ""],
                           ["Firm & Role", "hidden sm:table-cell"],
@@ -1043,24 +1043,24 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                           ["Website", "hidden xl:table-cell"],
                           ["Location", "hidden xl:table-cell"],
                         ].map(([h, cls]) => (
-                          <th key={h} className={`px-3 py-2.5 font-semibold text-gray-500 whitespace-nowrap ${cls}`}>{h}</th>
+                          <th key={h} className={`px-3 py-2.5 font-semibold text-[hsl(var(--muted-foreground))] whitespace-nowrap ${cls}`}>{h}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody>
                       {displayLeads.map((lead) => (
                         <tr key={lead.id} data-testid={`lead-${lead.id}`}
-                          className="border-b border-gray-800/40 hover:bg-gray-800/30 transition-colors">
+                          className="border-b border-[hsl(var(--border))]/40 hover:bg-[hsl(var(--muted))]/30 transition-colors">
                           <td className="px-3 py-2 max-w-[180px]">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-medium text-white truncate">{lead.name}</span>
+                              <span className="font-medium text-[hsl(var(--foreground))] truncate">{lead.name}</span>
                               {lead.sourceType && SOURCE_BADGES[lead.sourceType] && (
                                 <span className={`px-1 py-0.2 rounded text-[9px] border shrink-0 ${SOURCE_BADGES[lead.sourceType].cls}`}>
                                   {SOURCE_BADGES[lead.sourceType].label}
                                 </span>
                               )}
                             </div>
-                            {lead.bio && <span className="text-gray-500 truncate block mt-0.5" title={lead.bio}>{lead.bio}</span>}
+                            {lead.bio && <span className="text-[hsl(var(--muted-foreground))] truncate block mt-0.5" title={lead.bio}>{lead.bio}</span>}
                           </td>
                           <td className="px-3 py-2 max-w-[160px] hidden sm:table-cell">
                             <span className="text-gray-200 font-medium truncate block">{lead.firmName || lead.address || "—"}</span>
@@ -1086,7 +1086,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                                   📍 Region-only
                                 </span>
                               )}
-                              {lead.roleTitle && <span className="text-gray-500 truncate">{lead.roleTitle}</span>}
+                              {lead.roleTitle && <span className="text-[hsl(var(--muted-foreground))] truncate">{lead.roleTitle}</span>}
                             </div>
                           </td>
                           <td className="px-3 py-2 max-w-[230px]">
@@ -1134,9 +1134,9 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                           </td>
                           <td className="px-3 py-2 max-w-[160px] hidden md:table-cell">
                             {lead.stages && <span className="px-1.5 py-0.5 bg-purple-500/15 text-purple-300 rounded text-[10px] inline-block mr-1">{lead.stages}</span>}
-                            <span className="text-gray-400 truncate block">{lead.sectors || lead.niche}</span>
+                            <span className="text-[hsl(var(--muted-foreground))] truncate block">{lead.sectors || lead.niche}</span>
                           </td>
-                          <td className="px-3 py-2 whitespace-nowrap text-gray-300 hidden lg:table-cell">
+                          <td className="px-3 py-2 whitespace-nowrap text-[hsl(var(--foreground)/0.85)] hidden lg:table-cell">
                             {lead.checkSize || lead.fundSize || <span className="text-gray-700">—</span>}
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap hidden lg:table-cell">
@@ -1147,7 +1147,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                               )}
                               {lead.twitterUrl && (
                                 <a href={lead.twitterUrl} target="_blank" rel="noopener noreferrer"
-                                  className="text-gray-300 hover:text-white underline">X</a>
+                                  className="text-[hsl(var(--foreground)/0.85)] hover:text-[hsl(var(--foreground))] underline">X</a>
                               )}
                               {lead.crunchbaseUrl && (
                                 <a href={lead.crunchbaseUrl} target="_blank" rel="noopener noreferrer"
@@ -1171,9 +1171,9 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                             ) : (
                               <span className="text-gray-700">—</span>
                             )}
-                            {lead.phone && <span className="text-[10px] text-gray-500 block">{lead.phone}</span>}
+                            {lead.phone && <span className="text-[10px] text-[hsl(var(--muted-foreground))] block">{lead.phone}</span>}
                           </td>
-                          <td className="px-3 py-2 whitespace-nowrap text-gray-400 hidden xl:table-cell">
+                          <td className="px-3 py-2 whitespace-nowrap text-[hsl(var(--muted-foreground))] hidden xl:table-cell">
                             {lead.city}{lead.country && lead.country !== "Global" ? `, ${lead.country}` : ""}
                           </td>
                         </tr>
@@ -1183,7 +1183,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                 ) : (
                   <table className="w-full text-xs">
                     <thead>
-                      <tr className="border-b border-gray-800/80 text-left">
+                      <tr className="border-b border-[hsl(var(--border))]/80 text-left">
                         {[
                           ["Business / Person",""],["Niche","hidden sm:table-cell"],["Email",""],
                           ["Phone / Direct","hidden md:table-cell"],["Age","hidden lg:table-cell"],
@@ -1192,16 +1192,16 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                           ["Reviews","hidden lg:table-cell"],["Website","hidden xl:table-cell"],
                           ["Maps","hidden xl:table-cell"],
                         ].map(([h, cls]) => (
-                          <th key={h} className={`px-3 py-2.5 font-semibold text-gray-500 whitespace-nowrap ${cls}`}>{h}</th>
+                          <th key={h} className={`px-3 py-2.5 font-semibold text-[hsl(var(--muted-foreground))] whitespace-nowrap ${cls}`}>{h}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody>
                       {displayLeads.map((lead) => (
                         <tr key={lead.id} data-testid={`lead-${lead.id}`}
-                          className="border-b border-gray-800/40 hover:bg-gray-800/30 transition-colors">
+                          className="border-b border-[hsl(var(--border))]/40 hover:bg-[hsl(var(--muted))]/30 transition-colors">
                           <td className="px-3 py-2 max-w-[190px]">
-                            <span className="font-medium text-white truncate block">{lead.name}</span>
+                            <span className="font-medium text-[hsl(var(--foreground))] truncate block">{lead.name}</span>
                             {lead.contactName ? (
                               <span className="text-teal-300 truncate block mt-0.5" title={`${lead.contactName}${lead.contactRole ? ` — ${lead.contactRole}` : ""}`}>
                                 {lead.contactName}{lead.contactRole ? ` · ${lead.contactRole}` : ""}
@@ -1212,7 +1212,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                             {lead.address && <span className="text-gray-600 truncate block mt-0.5">{lead.address}</span>}
                           </td>
                           <td className="px-3 py-2 hidden sm:table-cell">
-                            <span className="px-1.5 py-0.5 bg-gray-700/60 text-gray-300 rounded text-xs">{lead.niche}</span>
+                            <span className="px-1.5 py-0.5 bg-gray-700/60 text-[hsl(var(--foreground)/0.85)] rounded text-xs">{lead.niche}</span>
                           </td>
                           <td className="px-3 py-2 max-w-[190px]">
                             {lead.email ? (
@@ -1248,7 +1248,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                                 {lead.contactPhone}
                               </a>
                             ) : lead.phone ? (
-                              <span className="text-gray-400 block">{lead.phone}</span>
+                              <span className="text-[hsl(var(--muted-foreground))] block">{lead.phone}</span>
                             ) : (
                               <span className="text-gray-700">—</span>
                             )}
@@ -1260,18 +1260,18 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                             {lead.businessStarted || lead.yearsInBusiness != null ? (
                               <>
                                 {lead.yearsInBusiness != null && <span className="text-amber-300 block">{lead.yearsInBusiness} yrs</span>}
-                                {lead.businessStarted && <span className="text-[10px] text-gray-500 block">since {lead.businessStarted}</span>}
+                                {lead.businessStarted && <span className="text-[10px] text-[hsl(var(--muted-foreground))] block">since {lead.businessStarted}</span>}
                               </>
                             ) : (
                               <span className="text-gray-700">—</span>
                             )}
                           </td>
-                          <td className="px-3 py-2 whitespace-nowrap text-gray-400 hidden lg:table-cell">{lead.city}</td>
-                          <td className="px-3 py-2 whitespace-nowrap text-gray-500 hidden xl:table-cell">{lead.country}</td>
+                          <td className="px-3 py-2 whitespace-nowrap text-[hsl(var(--muted-foreground))] hidden lg:table-cell">{lead.city}</td>
+                          <td className="px-3 py-2 whitespace-nowrap text-[hsl(var(--muted-foreground))] hidden xl:table-cell">{lead.country}</td>
                           <td className="px-3 py-2 whitespace-nowrap hidden lg:table-cell">
                             {lead.rating ? <span className="text-yellow-400">★ {lead.rating}</span> : <span className="text-gray-700">—</span>}
                           </td>
-                          <td className="px-3 py-2 whitespace-nowrap text-gray-400 tabular-nums hidden lg:table-cell">
+                          <td className="px-3 py-2 whitespace-nowrap text-[hsl(var(--muted-foreground))] tabular-nums hidden lg:table-cell">
                             {lead.reviewsCount != null ? lead.reviewsCount : <span className="text-gray-700">—</span>}
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap hidden xl:table-cell">
@@ -1285,7 +1285,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                           <td className="px-3 py-2 whitespace-nowrap hidden xl:table-cell">
                             {lead.mapsUrl
                               ? <a href={lead.mapsUrl} target="_blank" rel="noopener noreferrer"
-                                  className="text-gray-500 hover:text-gray-300 underline">View</a>
+                                  className="text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground)/0.85)] underline">View</a>
                               : <span className="text-gray-700">—</span>}
                           </td>
                         </tr>
@@ -1298,18 +1298,18 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
             {/* Pagination */}
             {selectedId !== null && !isSearchMode && leadsTotal > LEADS_PER_PAGE && (
-              <div className="flex items-center justify-between text-xs text-gray-500 pt-1">
+              <div className="flex items-center justify-between text-xs text-[hsl(var(--muted-foreground))] pt-1">
                 <span className="tabular-nums">
                   {(leadsPage - 1) * LEADS_PER_PAGE + 1}–{Math.min(leadsPage * LEADS_PER_PAGE, leadsTotal)} of {fmt(leadsTotal)}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button disabled={leadsPage <= 1}
                     onClick={() => { const p = leadsPage - 1; setLeadsPage(p); fetchLeads(selectedId!, p); }}
-                    className="px-2.5 py-1 bg-gray-800 border border-gray-700 rounded text-xs hover:bg-gray-700 disabled:opacity-30 transition">← Prev</button>
+                    className="px-2.5 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded text-xs hover:bg-gray-700 disabled:opacity-30 transition">← Prev</button>
                   <span className="text-gray-600 px-1 tabular-nums">p.{leadsPage}</span>
                   <button disabled={leadsPage * LEADS_PER_PAGE >= leadsTotal}
                     onClick={() => { const p = leadsPage + 1; setLeadsPage(p); fetchLeads(selectedId!, p); }}
-                    className="px-2.5 py-1 bg-gray-800 border border-gray-700 rounded text-xs hover:bg-gray-700 disabled:opacity-30 transition">Next →</button>
+                    className="px-2.5 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded text-xs hover:bg-gray-700 disabled:opacity-30 transition">Next →</button>
                 </div>
               </div>
             )}

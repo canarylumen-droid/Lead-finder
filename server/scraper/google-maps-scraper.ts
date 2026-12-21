@@ -48,10 +48,10 @@ function detectConcurrency(): { maps: number; email: number } {
 
   if      (gbTotal >= 60) { maps = 800;  email = 15_000; }  // 64 GB
   else if (gbTotal >= 28) { maps = 500;  email =  7_500; }  // 32 GB
-  else if (gbTotal >= 14) { maps =  12;  email =    400; }  // 16 GB
-  else if (gbTotal >=  7) { maps =   4;  email =    100; }  //  8 GB
-  else if (gbTotal >=  3) { maps =   2;  email =     50; }  //  4 GB
-  else                    { maps =   1;  email =     20; }  // tiny / CI
+  else if (gbTotal >= 14) { maps =  20;  email =    600; }  // 16 GB
+  else if (gbTotal >=  7) { maps =   8;  email =    200; }  //  8 GB (local PC tuned)
+  else if (gbTotal >=  3) { maps =   3;  email =     80; }  //  4 GB
+  else                    { maps =   1;  email =     30; }  // tiny / CI
 
   if (process.env.SCRAPER_CONCURRENCY) maps  = parseInt(process.env.SCRAPER_CONCURRENCY, 10);
   if (process.env.EMAIL_CONCURRENCY)   email = parseInt(process.env.EMAIL_CONCURRENCY,   10);

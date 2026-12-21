@@ -199,7 +199,7 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
     console.log(`[web-investors] session=${sessionId} | queries=${queries.length} | target=${targetVolume}`);
 
     const discoveredOrigins = new Map<string, { niche: string; city: string; country: string }>();
-    const queryLimit = pLimit(3);
+    const queryLimit = pLimit(6);
 
     // Phase 1: Scan web across queries to collect VC / Angel / Fund domains
     await Promise.all(
@@ -223,8 +223,8 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
     console.log(`[web-investors] session=${sessionId} | discovered ${discoveredOrigins.size} unique investor websites`);
 
     // Phase 2: Deep crawl each discovered website for emails, team partners, and Pitch Us forms
-    const siteLimit = pLimit(10);
-    const emailLimit = pLimit(25);
+    const siteLimit = pLimit(15);
+    const emailLimit = pLimit(60);
     const stageStr = stages.length > 0 ? stages.join(", ") : null;
     const sectorStr = niches.length > 0 ? niches.join(", ") : null;
 

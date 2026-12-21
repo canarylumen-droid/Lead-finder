@@ -108,9 +108,15 @@ export function matchInvestorRule(text: string, candidates?: string[]): string |
   const cand = (candidates ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean);
   if (cand.length > 0) {
     const candSet = new Set(cand);
+    // When user selected specific types, only return a match within those types.
     for (const rule of INVESTOR_TYPE_RULES) {
       if (candSet.has(rule.label.toLowerCase()) && rule.pattern.test(text)) return rule.label;
     }
+    // If text clearly matches a different investor type, don't mislabel it as a requested type.
+    for (const rule of INVESTOR_TYPE_RULES) {
+      if (!candSet.has(rule.label.toLowerCase()) && rule.pattern.test(text)) return null;
+    }
+    return null;
   }
   for (const rule of INVESTOR_TYPE_RULES) {
     if (rule.pattern.test(text)) return rule.label;

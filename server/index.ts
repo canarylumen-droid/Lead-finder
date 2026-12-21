@@ -7,6 +7,7 @@ import { smtpRouter } from "./smtp-routes.js";
 import { mailcowRouter } from "./mailcow-routes.js";
 import { dnsRouter } from "./dns-routes.js";
 import { analyticsRouter } from "./analytics-routes.js";
+import { settingsRouter } from "./settings-routes.js";
 import { setupWebSocketServer } from "./websocket.js";
 import { startRelayServer } from "./smtp-relay/index.js";
 
@@ -38,6 +39,7 @@ app.use(smtpRouter);
 app.use(mailcowRouter);
 app.use(dnsRouter);
 app.use(analyticsRouter);
+app.use(settingsRouter);
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   const e = err as { status?: number; message?: string };

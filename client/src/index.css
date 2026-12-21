@@ -3,20 +3,20 @@
 @tailwind utilities;
 
 :root {
-  --background: 222 47% 6%;
-  --foreground: 210 40% 96%;
-  --card: 222 40% 9%;
-  --card-foreground: 210 40% 96%;
-  --border: 217 33% 14%;
-  --input: 217 33% 14%;
-  --primary: 142 70% 45%;
-  --primary-foreground: 144 100% 4%;
-  --muted: 217 33% 12%;
-  --muted-foreground: 215 20% 55%;
-  --accent: 142 70% 45%;
-  --accent-foreground: 144 100% 4%;
-  --ring: 142 70% 45%;
-  --radius: 0.5rem;
+  --background: 224 47% 5%;
+  --foreground: 210 40% 98%;
+  --card: 223 36% 9%;
+  --card-foreground: 210 40% 98%;
+  --border: 218 24% 18%;
+  --input: 218 24% 18%;
+  --primary: 142 72% 46%;
+  --primary-foreground: 144 100% 5%;
+  --muted: 220 28% 13%;
+  --muted-foreground: 215 18% 68%;
+  --accent: 142 72% 46%;
+  --accent-foreground: 144 100% 5%;
+  --ring: 142 72% 46%;
+  --radius: 0.6rem;
 }
 
 * {

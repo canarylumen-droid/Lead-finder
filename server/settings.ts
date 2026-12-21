@@ -7,6 +7,24 @@ import { db } from "./db.js";
 import { appSettings } from "../shared/schema.js";
 import { eq } from "drizzle-orm";
 
+export async function getAppSetting(key: string): Promise<string | null> {
+  const [row] = await db.select().from(appSettings).where(eq(appSettings.key, key));
+  return row?.value ?? null;
+}
+
+export async function setAppSetting(key: string, value: string): Promise<void> {
+  await db.insert(appSettings)
+    .values({ key, value })
+    .onConflictDoUpdate({ target: appSettings.key, set: { value } });
+}
+
+export async function getSecretSetting(key: string, envName?: string): Promise<string | null> {
+  const dbVal = await getAppSetting(key);
+  if (dbVal && dbVal.trim()) return dbVal.trim();
+  const envVal = envName ? process.env[envName]?.trim() : undefined;
+  return envVal || null;
+}
+
 let _cachedRelaySecret: string | null = null;
 
 export async function getRelaySecret(): Promise<string> {
