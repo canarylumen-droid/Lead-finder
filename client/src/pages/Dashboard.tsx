@@ -1035,14 +1035,14 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                     <thead>
                       <tr className="border-b border-[hsl(var(--border))]/80 text-left">
                         {[
-                          ["Investor / Lead", ""],
-                          ["Firm & Role", "hidden sm:table-cell"],
-                          ["Email & Check", ""],
-                          ["Pitch Form", ""],
-                          ["Stage & Sectors", "hidden md:table-cell"],
-                          ["Check Size", "hidden lg:table-cell"],
+                          ["Lead", ""],
+                          ["Firm", "hidden sm:table-cell"],
+                          ["Email", ""],
+                          ["Pitch", ""],
+                          ["Focus", "hidden md:table-cell"],
+                          ["Size", "hidden lg:table-cell"],
                           ["Links", "hidden lg:table-cell"],
-                          ["Website", "hidden xl:table-cell"],
+                          ["Web", "hidden xl:table-cell"],
                           ["Location", "hidden xl:table-cell"],
                         ].map(([h, cls]) => (
                           <th key={h} className={`px-3 py-2.5 font-semibold text-[hsl(var(--muted-foreground))] whitespace-nowrap ${cls}`}>{h}</th>
@@ -1076,9 +1076,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                                 <span
                                   className="px-1 py-0.2 bg-green-500/15 text-green-300 border border-green-500/30 rounded text-[9px] shrink-0"
                                   title="Accepts founders from anywhere (detected from their site copy)"
-                                >
-                                  🌍 Global
-                                </span>
+                                >Global</span>
                               )}
                               {lead.geoFocus === "regional" && (
                                 <span
