@@ -272,10 +272,11 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
 
           // Skip non-investor SaaS/corporate sites that lack VC/angel keywords and pitch forms
           const combinedSiteText = pages
-            .slice(0, 4)
-            .map((p) => (p.html ? cheerio.load(p.html)("title, h1, h2, meta[name='description']").text() : ""))
+            .slice(0, 6)
+            .map((p) => (p.html ? cheerio.load(p.html)("title, h1, h2, h3, meta[name='description'], p, a").text().slice(0, 4000) : ""))
             .join(" ");
-          if (!pitchInfo.hasPitchForm && allMembers.length === 0 && !INVESTOR_SITE_KEYWORDS.test(combinedSiteText)) {
+          const hasInvestorEmail = Array.from(siteEmails).some((e) => /^(pitch|deals|invest|founders|submit|partner|hello|contact|info)@/i.test(e));
+          if (!pitchInfo.hasPitchForm && allMembers.length === 0 && !hasInvestorEmail && !INVESTOR_SITE_KEYWORDS.test(combinedSiteText)) {
             return;
           }
 
