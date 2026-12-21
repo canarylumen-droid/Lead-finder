@@ -132,24 +132,24 @@ function Speedometer({ lpm, maxLpm = 30 }: { lpm: number; maxLpm?: number }) {
   const frac = Math.min(1, Math.max(0, lpm / maxLpm));
   const cx = 100, cy = 105, R = 82, needleLen = 68;
 
-  // Full arc: from 210Â° to 330Â° (going clockwise over the top = 240Â° sweep)
-  // We'll use 180Â° (semi-circle): from 180Â° to 360Â° in SVG coords
+  // Full arc: from 210° to 330° (going clockwise over the top = 240° sweep)
+  // We'll use 180° (semi-circle): from 180° to 360° in SVG coords
   // 9 o'clock = 180deg, 12 o'clock = 270deg, 3 o'clock = 0/360deg
   const toXY = (svgDeg: number, r = R) => {
     const rad = (svgDeg * Math.PI) / 180;
     return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)] as [number, number];
   };
 
-  // Background arc: 9 o'clock (180Â°) â†’ 3 o'clock (360Â°), going clockwise over the top
+  // Background arc: 9 o'clock (180°) â†’ 3 o'clock (360°), going clockwise over the top
   const [bx1, by1] = toXY(180);
   const [bx2, by2] = toXY(360);
 
   // Colored arc up to current needle
-  const currentDeg = 180 + frac * 180; // 180Â°=left, 270Â°=top, 360Â°=right
+  const currentDeg = 180 + frac * 180; // 180°=left, 270°=top, 360°=right
   const [ax2, ay2] = toXY(currentDeg);
   const arcLargeFlag = frac > 0.5 ? 1 : 0;
 
-  // Needle rotation: -90Â° = 9 o'clock (speed 0), +90Â° = 3 o'clock (max speed)
+  // Needle rotation: -90° = 9 o'clock (speed 0), +90° = 3 o'clock (max speed)
   const needleAngle = -90 + frac * 180;
   const [tx, ty] = toXY(currentDeg, needleLen);
 
@@ -509,10 +509,10 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const remaining = gaugeSession ? Math.max(0, gaugeSession.targetVolume - gaugeSession.leadsCount) : 0;
 
   const kpis = stats ? [
-    { label: "Leads", value: animLeads, sub: `${sessions.length} sessions Â· ${sessions.filter((s) => s.status === "completed").length} done`, color: "text-emerald-300", bg: "bg-emerald-500/10" },
-    { label: "Reachable Emails", value: animEmails, sub: `${stats.verifiedEmails} verified Â· ${pct(stats.totalEmails, stats.totalLeads)} coverage`, color: "text-sky-300", bg: "bg-sky-500/10" },
+    { label: "Leads", value: animLeads, sub: `${sessions.length} sessions · ${sessions.filter((s) => s.status === "completed").length} done`, color: "text-emerald-300", bg: "bg-emerald-500/10" },
+    { label: "Reachable Emails", value: animEmails, sub: `${stats.verifiedEmails} verified · ${pct(stats.totalEmails, stats.totalLeads)} coverage`, color: "text-sky-300", bg: "bg-sky-500/10" },
     { label: "Decision Makers", value: stats.peopleNamed ?? 0, sub: `${pct(stats.peopleNamed ?? 0, stats.totalLeads)} named contacts`, color: "text-violet-300", bg: "bg-violet-500/10" },
-    { label: "Phone Numbers", value: animPhones, sub: `${stats.directPhones ?? 0} direct Â· ${pct(stats.totalPhones, stats.totalLeads)} coverage`, color: "text-amber-300", bg: "bg-amber-500/10" },
+    { label: "Phone Numbers", value: animPhones, sub: `${stats.directPhones ?? 0} direct · ${pct(stats.totalPhones, stats.totalLeads)} coverage`, color: "text-amber-300", bg: "bg-amber-500/10" },
     { label: "Pipeline", value: activeSessions.length + pausedList.length, sub: activeSessions.length > 0 ? `${activeSessions.length} running now` : "No active scrapes", color: activeSessions.length > 0 ? "text-lime-300" : "text-[hsl(var(--muted-foreground))]", bg: activeSessions.length > 0 ? "bg-lime-500/10" : "bg-[hsl(var(--muted))]" },
   ] : [];
 
@@ -594,7 +594,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   <span className="text-xs text-[hsl(var(--foreground)/0.85)] font-medium truncate max-w-[220px] sm:max-w-none">
                     {(gaugeSession.niches ?? []).slice(0, 3).join(", ")}
                   </span>
-                  <span className="text-xs text-[hsl(var(--muted-foreground))]">Â·</span>
+                  <span className="text-xs text-[hsl(var(--muted-foreground))]">·</span>
                   <span className="text-xs text-[hsl(var(--muted-foreground))] truncate">{(gaugeSession.countries ?? []).join(", ")}</span>
                 </div>
 
@@ -908,10 +908,10 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   {selectedSession.status}
                 </span>
                 <span className="text-[hsl(var(--muted-foreground))] font-medium">{(selectedSession.niches ?? []).join(", ")}</span>
-                <span className="text-gray-700">Â·</span>
+                <span className="text-gray-700">·</span>
                 <span>{(selectedSession.countries ?? []).join(", ")}</span>
-                <span className="text-gray-700">Â·</span>
-                <span className="tabular-nums">{fmt(selectedSession.leadsCount)} leads Â· {fmt(selectedSession.emailCount)} emails</span>
+                <span className="text-gray-700">·</span>
+                <span className="tabular-nums">{fmt(selectedSession.leadsCount)} leads · {fmt(selectedSession.emailCount)} emails</span>
               </div>
             )}
 
@@ -949,7 +949,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                         : "No leads yet â€” scraping is startingâ€¦"}
                   </div>
                 ) : (selectedSession?.sourceType && selectedSession.sourceType !== "google_maps") || displayLeads.some((l) => l.sourceType && l.sourceType !== "google_maps") ? (
-                  <table className="w-full min-w-[980px] text-xs">
+                  <table className="w-full min-w-[860px] text-xs">
                     <thead>
                       <tr className="border-b border-[hsl(var(--border))]/80 text-left">
                         {[
@@ -1103,7 +1103,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                     </tbody>
                   </table>
                 ) : (
-                  <table className="w-full min-w-[980px] text-xs">
+                  <table className="w-full min-w-[860px] text-xs">
                     <thead>
                       <tr className="border-b border-[hsl(var(--border))]/80 text-left">
                         {[
@@ -1126,7 +1126,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                             <span className="font-medium text-[hsl(var(--foreground))] truncate block">{lead.name}</span>
                             {lead.contactName ? (
                               <span className="text-teal-300 truncate block mt-0.5" title={`${lead.contactName}${lead.contactRole ? ` â€” ${lead.contactRole}` : ""}`}>
-                                {lead.contactName}{lead.contactRole ? ` Â· ${lead.contactRole}` : ""}
+                                {lead.contactName}{lead.contactRole ? ` · ${lead.contactRole}` : ""}
                               </span>
                             ) : (
                               <span className="text-gray-700 italic block mt-0.5">no named contact</span>
@@ -1241,3 +1241,4 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     </div>
   );
 }
+
