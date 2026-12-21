@@ -1184,8 +1184,10 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       ))}
                     </tbody>
                   </table>
+                  </div>
+                  </>
                 ) : (
-                  <table className="w-full text-xs">
+                  <table className="w-full min-w-[980px] text-xs">
                     <thead>
                       <tr className="border-b border-[hsl(var(--border))]/80 text-left">
                         {[
