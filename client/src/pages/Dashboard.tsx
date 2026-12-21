@@ -843,7 +843,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       data-testid={`select-investor-type-${selectedSession.id}`}
                       value={investorTypeFilter}
                       onChange={(e) => changeInvestorTypeFilter(e.target.value)}
-                      className="px-2 py-2 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg focus:outline-none focus:ring-1 focus:ring-green-500/40"
+                      className="px-2 py-2 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg focus:outline-none focus:ring-1 focus:ring-[hsl(var(--primary)/0.35)] min-w-0"
                     >
                       <option value="">All Investor Types</option>
                       <option value="VC">VC Firm</option>
@@ -1031,7 +1031,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                         : "No leads yet — scraping is starting…"}
                   </div>
                 ) : (selectedSession?.sourceType && selectedSession.sourceType !== "google_maps") || displayLeads.some((l) => l.sourceType && l.sourceType !== "google_maps") ? (
-                  <table className="w-full text-xs">
+                  <table className="w-full min-w-[980px] text-xs">
                     <thead>
                       <tr className="border-b border-[hsl(var(--border))]/80 text-left">
                         {[
@@ -1142,25 +1142,29 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                             {lead.checkSize || lead.fundSize || <span className="text-gray-700">—</span>}
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap hidden lg:table-cell">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-2">
                               {lead.linkedinUrl && (
-                                <a href={lead.linkedinUrl} target="_blank" rel="noopener noreferrer"
-                                  className="text-sky-400 hover:text-sky-300 underline">in</a>
+                                <a href={lead.linkedinUrl} target="_blank" rel="noopener noreferrer" title="LinkedIn"
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-sky-500/10 text-sky-400 hover:bg-sky-500/20 ring-1 ring-sky-500/20 transition">
+                                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current" aria-hidden="true"><path d="M20.45 20.45h-3.55v-5.57c0-1.33-.02-3.04-1.85-3.04-1.86 0-2.14 1.45-2.14 2.94v5.67H9.36V9h3.41v1.56h.05c.47-.9 1.64-1.85 3.37-1.85 3.61 0 4.27 2.37 4.27 5.45v6.29ZM5.34 7.43a2.06 2.06 0 1 1 0-4.12 2.06 2.06 0 0 1 0 4.12ZM3.56 20.45h3.56V9H3.56v11.45Z"/></svg>
+                                </a>
                               )}
                               {lead.twitterUrl && (
-                                <a href={lead.twitterUrl} target="_blank" rel="noopener noreferrer"
-                                  className="text-[hsl(var(--foreground)/0.85)] hover:text-[hsl(var(--foreground))] underline">X</a>
+                                <a href={lead.twitterUrl} target="_blank" rel="noopener noreferrer" title="X"
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-white/5 text-[hsl(var(--foreground))] hover:bg-white/10 ring-1 ring-white/10 transition">
+                                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+                                </a>
                               )}
                               {lead.crunchbaseUrl && (
-                                <a href={lead.crunchbaseUrl} target="_blank" rel="noopener noreferrer"
-                                  className="text-amber-400 hover:text-amber-300 underline">CB</a>
+                                <a href={lead.crunchbaseUrl} target="_blank" rel="noopener noreferrer" title="Crunchbase"
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 ring-1 ring-amber-500/20 transition text-[10px] font-bold">CB</a>
                               )}
                               {lead.angellistUrl && (
-                                <a href={lead.angellistUrl} target="_blank" rel="noopener noreferrer"
-                                  className="text-purple-400 hover:text-purple-300 underline">AL</a>
+                                <a href={lead.angellistUrl} target="_blank" rel="noopener noreferrer" title="AngelList"
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 ring-1 ring-purple-500/20 transition text-[10px] font-bold">AL</a>
                               )}
                               {!lead.linkedinUrl && !lead.twitterUrl && !lead.crunchbaseUrl && !lead.angellistUrl && (
-                                <span className="text-gray-700">—</span>
+                                <span className="text-[hsl(var(--muted-foreground))]">—</span>
                               )}
                             </div>
                           </td>
