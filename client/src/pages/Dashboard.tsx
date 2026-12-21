@@ -225,6 +225,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const [sessions, setSessions]           = useState<Session[]>([]);
   const [loading, setLoading]             = useState(true);
   const [pollerNow, setPollerNow]         = useState(Date.now());
+  const [sessionsPanelOpen, setSessionsPanelOpen] = useState(true);
   const [selectedId, setSelectedId]       = useState<number | null>(null);
   const [leads, setLeads]                 = useState<Lead[]>([]);
   const [leadsPage, setLeadsPage]         = useState(1);
@@ -702,15 +703,29 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
         )}
 
         {/* Main Layout */}
-        <div className="flex gap-3">
+        <div className="flex gap-3 items-start">
 
           {/* Session sidebar */}
-          <div className="w-60 shrink-0 space-y-2 hidden md:block">
-            <h2 className="text-xs font-semibold text-[hsl(var(--muted-foreground))] uppercase tracking-wider px-1">Sessions</h2>
-            {sessions.length === 0 && !loading && (
+          <div className={`${sessionsPanelOpen ? "w-60" : "w-10"} shrink-0 space-y-2 hidden md:block transition-all duration-200`}>
+            <div className="flex items-center justify-between gap-1 px-1">
+              {sessionsPanelOpen ? <h2 className="text-xs font-semibold text-[hsl(var(--muted-foreground))] uppercase tracking-wider">Sessions</h2> : <span />}
+              <button
+                type="button"
+                onClick={() => setSessionsPanelOpen(v => !v)}
+                title={sessionsPanelOpen ? "Collapse sessions" : "Expand sessions"}
+                className="p-1.5 rounded-md text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] transition"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  {sessionsPanelOpen
+                    ? <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 19l-7-7 7-7M20 19l-7-7 7-7" />
+                    : <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 5l7 7-7 7M4 5l7 7-7 7" />}
+                </svg>
+              </button>
+            </div>
+            {sessionsPanelOpen && sessions.length === 0 && !loading && (
               <p className="text-xs text-[hsl(var(--muted-foreground))] px-1">No sessions yet - start a scrape!</p>
             )}
-            <div className="space-y-1.5 max-h-[calc(100vh-400px)] overflow-y-auto pr-1">
+            {sessionsPanelOpen && <div className="space-y-1.5 max-h-[calc(100vh-400px)] overflow-y-auto pr-1">
               {sessions.map((s) => {
                 const pctDone = Math.min(100, Math.round((s.leadsCount / Math.max(1, s.targetVolume)) * 100));
                 return (
@@ -765,7 +780,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                   </button>
                 );
               })}
-            </div>
+            </div>}
           </div>
 
           {/* Lead table area */}
