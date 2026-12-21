@@ -509,14 +509,11 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const remaining = gaugeSession ? Math.max(0, gaugeSession.targetVolume - gaugeSession.leadsCount) : 0;
 
   const kpis = stats ? [
-    { label: "Total Leads",     value: animLeads,          sub: sessions.length + " sessions",                           color: "text-green-400",   bg: "bg-green-500/10"   },
-    { label: "People Named",    value: stats.peopleNamed ?? 0, sub: pct(stats.peopleNamed ?? 0, stats.totalLeads) + " have a person", color: "text-teal-400", bg: "bg-teal-500/10" },
-    { label: "Direct Phones",   value: stats.directPhones ?? 0, sub: pct(stats.directPhones ?? 0, stats.totalLeads) + " personal lines", color: "text-fuchsia-400", bg: "bg-fuchsia-500/10" },
-    { label: "Founding Years",  value: stats.withFounded ?? 0, sub: pct(stats.withFounded ?? 0, stats.totalLeads) + " dated", color: "text-amber-400", bg: "bg-amber-500/10" },
-    { label: "Emails Found",    value: animEmails,         sub: pct(stats.totalEmails, stats.totalLeads) + " rate",      color: "text-blue-400",    bg: "bg-blue-500/10"    },
-    { label: "Verified Emails", value: stats.verifiedEmails, sub: pct(stats.verifiedEmails, stats.totalEmails) + " verified", color: "text-emerald-400", bg: "bg-emerald-500/10" },
-    { label: "Phones Found",    value: animPhones,         sub: pct(stats.totalPhones, stats.totalLeads) + " rate",      color: "text-purple-400",  bg: "bg-purple-500/10"  },
-    { label: "Active Scrapes",  value: activeSessions.length + pausedList.length, sub: sessions.filter((s) => s.status === "completed").length + " completed", color: activeSessions.length > 0 ? "text-yellow-400" : "text-[hsl(var(--muted-foreground))]", bg: activeSessions.length > 0 ? "bg-yellow-500/10" : "bg-[hsl(var(--muted))]" },
+    { label: "Leads", value: animLeads, sub: `${sessions.length} sessions · ${sessions.filter((s) => s.status === "completed").length} done`, color: "text-emerald-300", bg: "bg-emerald-500/10" },
+    { label: "Reachable Emails", value: animEmails, sub: `${stats.verifiedEmails} verified · ${pct(stats.totalEmails, stats.totalLeads)} coverage`, color: "text-sky-300", bg: "bg-sky-500/10" },
+    { label: "Decision Makers", value: stats.peopleNamed ?? 0, sub: `${pct(stats.peopleNamed ?? 0, stats.totalLeads)} named contacts`, color: "text-violet-300", bg: "bg-violet-500/10" },
+    { label: "Phone Numbers", value: animPhones, sub: `${stats.directPhones ?? 0} direct · ${pct(stats.totalPhones, stats.totalLeads)} coverage`, color: "text-amber-300", bg: "bg-amber-500/10" },
+    { label: "Pipeline", value: activeSessions.length + pausedList.length, sub: activeSessions.length > 0 ? `${activeSessions.length} running now` : "No active scrapes", color: activeSessions.length > 0 ? "text-lime-300" : "text-[hsl(var(--muted-foreground))]", bg: activeSessions.length > 0 ? "bg-lime-500/10" : "bg-[hsl(var(--muted))]" },
   ] : [];
 
   const statusColor = (s: Session["status"]) =>
@@ -601,12 +598,12 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
         {/* KPI Cards */}
         {!loading && stats && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2 sm:gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
             {kpis.map(({ label, value, sub, color, bg }) => (
-              <div key={label} className={`${bg} rounded-xl border border-white/10 px-3 py-3 min-w-0`}>
-                <p className="text-[11px] sm:text-xs text-[hsl(var(--muted-foreground))] truncate mb-1">{label}</p>
-                <p className={`text-base sm:text-lg font-bold ${color} leading-none tabular-nums`}>{fmt(typeof value === "number" ? value : 0)}</p>
-                <p className="text-[10px] sm:text-xs text-[hsl(var(--muted-foreground))]/80 mt-1 truncate">{sub}</p>
+              <div key={label} className={`${bg} rounded-xl border border-white/10 px-3.5 py-3 min-w-0 transition-colors hover:border-white/20`}>
+                <p className="text-[11px] uppercase tracking-wide text-[hsl(var(--muted-foreground))] truncate">{label}</p>
+                <p className={`mt-2 text-xl sm:text-2xl font-semibold ${color} leading-none tabular-nums`}>{fmt(typeof value === "number" ? value : 0)}</p>
+                <p className="text-[11px] text-[hsl(var(--muted-foreground))]/85 mt-2 leading-snug line-clamp-2">{sub}</p>
               </div>
             ))}
           </div>
