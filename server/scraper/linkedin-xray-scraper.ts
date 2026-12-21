@@ -165,20 +165,29 @@ function buildXrayQueries(config: LinkedinXrayConfig): Array<{ query: string; ni
       : ["Venture Capital", "Angel Investor"];
   const roles = config.roles.length > 0 ? config.roles : [""];
   const cities = config.cities.length > 0 ? config.cities : [""];
+  const isAngelMode = (config.investorTypes ?? []).some((t) => /angel/i.test(t));
 
   const queries: Array<{ query: string; niche: string; city: string; country: string }> = [];
+  const seen = new Set<string>();
+  const push = (query: string, niche: string, city: string, country: string) => {
+    const q = query.replace(/\s+/g, " ").trim();
+    const k = q.toLowerCase();
+    if (!q || seen.has(k) || queries.length >= 140) return;
+    seen.add(k);
+    queries.push({ query: q, niche, city, country });
+  };
+
   for (const kw of keywords) {
     for (const role of roles) {
       for (const city of cities) {
-        const parts = ["site:linkedin.com/in", `"${kw}"`];
-        if (role) parts.push(`"${role}"`);
-        if (city) parts.push(`"${city}"`);
-        queries.push({
-          query: parts.join(" "),
-          niche: role ? `${kw} · ${role}` : kw,
-          city: city || "Global",
-          country: city ? (config.cityCountryMap[city] ?? "Global") : "Global",
-        });
+        const loc = city ? `"${city}"` : "";
+        const rolePart = role ? `"${role}"` : "";
+        push(`site:linkedin.com/in "${kw}" ${rolePart} ${loc}`.trim(), role ? `${kw} - ${role}` : kw, city || "Global", city ? (config.cityCountryMap[city] ?? "Global") : "Global");
+        push(`site:linkedin.com/in "${kw}" ${rolePart} ${loc} "investor" "contact"`.trim(), role ? `${kw} - ${role}` : kw, city || "Global", city ? (config.cityCountryMap[city] ?? "Global") : "Global");
+        if (isAngelMode || /angel/i.test(kw)) {
+          push(`site:linkedin.com/in "angel investor" "${kw}" ${loc}`.trim(), `${kw} - Angel`, city || "Global", city ? (config.cityCountryMap[city] ?? "Global") : "Global");
+          push(`site:linkedin.com/in "operator angel" "${kw}" ${loc}`.trim(), `${kw} - Operator Angel`, city || "Global", city ? (config.cityCountryMap[city] ?? "Global") : "Global");
+        }
       }
     }
   }
