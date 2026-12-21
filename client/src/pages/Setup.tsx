@@ -390,11 +390,11 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                                 : "bg-[hsl(var(--muted)/0.6)] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"
                             } ${opt.id === "all" ? "sm:col-span-2" : ""}`}
                           >
-                            <div className="flex items-center justify-between gap-2 mb-1">
-                              <span className={`text-xs font-semibold ${active ? "text-[hsl(var(--primary))]" : "text-[hsl(var(--foreground))]"}`}>
+                            <div className="flex items-start justify-between gap-2 mb-1 min-w-0">
+                              <span className={`text-xs font-semibold leading-snug ${active ? "text-[hsl(var(--primary))]" : "text-[hsl(var(--foreground))]"}`}>
                                 {opt.title}
                               </span>
-                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                              <span className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium ${
                                 active ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]"
                               }`}>
                                 {opt.badge}
