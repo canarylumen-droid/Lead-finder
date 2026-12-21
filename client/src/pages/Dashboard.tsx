@@ -522,77 +522,43 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     s === "running" ? "bg-yellow-400 animate-pulse" : s === "paused" ? "bg-blue-400" : s === "completed" ? "bg-green-400" : "bg-red-400";
 
   return (
-    <div className="min-h-screen bg-[hsl(var(--background))] text-gray-100 flex flex-col">
+    <div className="min-h-full bg-[hsl(var(--background))] text-[hsl(var(--foreground))]">
 
-      {/* Header */}
-      <header className="sticky top-0 z-50 bg-[hsl(var(--card))]/95 backdrop-blur border-b border-[hsl(var(--border))] px-3 py-2.5 shrink-0">
-        <div className="max-w-7xl mx-auto flex items-center gap-2">
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="w-7 h-7 bg-green-500 rounded-lg flex items-center justify-center">
-              <svg className="w-4 h-4 text-[hsl(var(--foreground))]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/>
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/>
-              </svg>
-            </div>
-            <span className="font-bold text-[hsl(var(--foreground))] text-sm hidden sm:block">Lead Finder</span>
+      <div className="max-w-7xl mx-auto w-full px-3 sm:px-4 py-4 sm:py-6 space-y-4">
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-[11px] uppercase tracking-[0.18em] text-[hsl(var(--muted-foreground))] font-semibold">Prospecting workspace</p>
+            <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight">Dashboard</h1>
+            <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">Track runs, review leads, and export clean outreach lists.</p>
           </div>
-
-          {activeSessions.length > 0 && (
-            <div className="flex items-center gap-1.5 bg-yellow-500/10 border border-yellow-500/20 rounded-full px-2.5 py-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-yellow-400 animate-pulse" />
-              <span className="text-yellow-400 text-xs font-medium">{activeSessions.length} scraping</span>
-            </div>
-          )}
-          {pausedList.length > 0 && (
-            <div className="flex items-center gap-1.5 bg-blue-500/10 border border-blue-500/20 rounded-full px-2.5 py-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-              <span className="text-blue-400 text-xs font-medium">{pausedList.length} paused</span>
-            </div>
-          )}
-
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            {activeSessions.length > 0 && (
+              <div className="flex items-center gap-1.5 bg-amber-500/10 border border-amber-500/20 rounded-full px-2.5 py-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                <span className="text-amber-300 text-xs font-medium">{activeSessions.length} running</span>
+              </div>
+            )}
             {serverIp && (
-              <span data-testid="text-server-ip"
-                className="hidden md:flex items-center gap-1 px-2 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded-lg text-xs text-[hsl(var(--muted-foreground))] font-mono">
-                <svg className="w-3 h-3 text-green-400 shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                  <circle cx="10" cy="10" r="3"/>
-                </svg>
+              <span data-testid="text-server-ip" className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded-lg text-xs text-[hsl(var(--muted-foreground))] font-mono">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 {serverIp}
               </span>
             )}
-            <span className="text-[hsl(var(--muted-foreground))] text-xs hidden lg:block truncate max-w-[160px]">{user.email}</span>
-            <button onClick={onNewScrape} data-testid="btn-new-scrape"
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-[hsl(var(--primary))] hover:opacity-90 text-[hsl(var(--foreground))] text-xs font-semibold rounded-lg transition">
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4"/>
-              </svg>
-              <span className="hidden sm:inline">New Scrape</span>
+            <button onClick={onNewScrape} data-testid="btn-new-scrape" className="inline-flex items-center gap-2 px-3 py-2 bg-[hsl(var(--primary))] hover:opacity-90 text-black text-sm font-semibold rounded-lg transition shadow-sm">
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4"/></svg>
+              <span>New Scrape</span>
             </button>
-            <button onClick={() => exportAll(true)} disabled={exporting} data-testid="btn-export-emails"
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-[hsl(var(--primary)/0.85)] hover:bg-[hsl(var(--primary))] text-[hsl(var(--foreground))] text-xs rounded-lg border border-[hsl(var(--primary)/0.4)] transition disabled:opacity-50">
-              <svg className={`w-3.5 h-3.5 ${exporting ? "animate-spin" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                {exporting
-                  ? <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
-                  : <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>}
-              </svg>
+            <button onClick={() => exportAll(true)} disabled={exporting} data-testid="btn-export-emails" className="inline-flex items-center gap-2 px-3 py-2 bg-[hsl(var(--card))] hover:bg-[hsl(var(--muted))] text-[hsl(var(--foreground))] text-sm rounded-lg border border-[hsl(var(--border))] transition disabled:opacity-50">
+              <svg className={`w-4 h-4 ${exporting ? "animate-spin" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
               <span className="hidden sm:inline">Export Emails</span>
             </button>
-            <button onClick={() => exportAll(false)} disabled={exporting} data-testid="btn-export-all"
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg border border-[hsl(var(--border))] transition disabled:opacity-50">
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-              </svg>
+            <button onClick={() => exportAll(false)} disabled={exporting} data-testid="btn-export-all" className="inline-flex items-center gap-2 px-3 py-2 bg-[hsl(var(--card))] hover:bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] text-sm rounded-lg border border-[hsl(var(--border))] transition disabled:opacity-50">
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
               <span className="hidden sm:inline">Export All</span>
-            </button>
-            <button onClick={onLogout} data-testid="btn-logout"
-              className="p-1.5 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] rounded-lg border border-[hsl(var(--border))] transition">
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
-              </svg>
             </button>
           </div>
         </div>
-      </header>
 
       <div className="max-w-7xl mx-auto w-full px-3 py-4 flex-1 space-y-4">
 
