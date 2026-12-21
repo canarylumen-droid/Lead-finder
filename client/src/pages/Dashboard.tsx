@@ -565,14 +565,14 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
             )}
             <span className="text-[hsl(var(--muted-foreground))] text-xs hidden lg:block truncate max-w-[160px]">{user.email}</span>
             <button onClick={onNewScrape} data-testid="btn-new-scrape"
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-green-600 hover:bg-green-700 text-[hsl(var(--foreground))] text-xs font-semibold rounded-lg transition">
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-[hsl(var(--primary))] hover:opacity-90 text-[hsl(var(--foreground))] text-xs font-semibold rounded-lg transition">
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4"/>
               </svg>
               <span className="hidden sm:inline">New Scrape</span>
             </button>
             <button onClick={() => exportAll(true)} disabled={exporting} data-testid="btn-export-emails"
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-green-700 hover:bg-green-600 text-[hsl(var(--foreground))] text-xs rounded-lg border border-green-600 transition disabled:opacity-50">
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-[hsl(var(--primary)/0.85)] hover:bg-[hsl(var(--primary))] text-[hsl(var(--foreground))] text-xs rounded-lg border border-[hsl(var(--primary)/0.4)] transition disabled:opacity-50">
               <svg className={`w-3.5 h-3.5 ${exporting ? "animate-spin" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 {exporting
                   ? <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -581,14 +581,14 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
               <span className="hidden sm:inline">Export Emails</span>
             </button>
             <button onClick={() => exportAll(false)} disabled={exporting} data-testid="btn-export-all"
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg border border-[hsl(var(--border))] transition disabled:opacity-50">
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg border border-[hsl(var(--border))] transition disabled:opacity-50">
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
               </svg>
               <span className="hidden sm:inline">Export All</span>
             </button>
             <button onClick={onLogout} data-testid="btn-logout"
-              className="p-1.5 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] bg-[hsl(var(--muted))] hover:bg-gray-700 rounded-lg border border-[hsl(var(--border))] transition">
+              className="p-1.5 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] rounded-lg border border-[hsl(var(--border))] transition">
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
               </svg>
@@ -601,12 +601,12 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
         {/* KPI Cards */}
         {!loading && stats && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2 sm:gap-3">
             {kpis.map(({ label, value, sub, color, bg }) => (
-              <div key={label} className={`${bg} rounded-xl border border-white/5 px-3 py-3`}>
-                <p className="text-xs text-[hsl(var(--muted-foreground))] truncate mb-1">{label}</p>
-                <p className={`text-lg font-bold ${color} leading-none tabular-nums`}>{fmt(typeof value === "number" ? value : 0)}</p>
-                <p className="text-xs text-gray-600 mt-0.5 truncate">{sub}</p>
+              <div key={label} className={`${bg} rounded-xl border border-white/10 px-3 py-3 min-w-0`}>
+                <p className="text-[11px] sm:text-xs text-[hsl(var(--muted-foreground))] truncate mb-1">{label}</p>
+                <p className={`text-base sm:text-lg font-bold ${color} leading-none tabular-nums`}>{fmt(typeof value === "number" ? value : 0)}</p>
+                <p className="text-[10px] sm:text-xs text-[hsl(var(--muted-foreground))]/80 mt-1 truncate">{sub}</p>
               </div>
             ))}
           </div>
@@ -614,31 +614,33 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
         {/* Live Speedometer Panel */}
         {gaugeSession && (
-          <div className="bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-xl px-4 py-3">
-            <div className="flex items-start gap-4">
+          <div className="bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-xl p-4">
+            <div className="flex flex-col sm:flex-row sm:items-start gap-4">
 
               {/* Animated SVG speedometer */}
-              <Speedometer lpm={lpm} maxLpm={30} />
+              <div className="flex justify-center sm:justify-start shrink-0">
+                <Speedometer lpm={lpm} maxLpm={30} />
+              </div>
 
               {/* Info + controls */}
-              <div className="flex-1 min-w-0 space-y-2">
+              <div className="flex-1 min-w-0 space-y-3">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className={`w-2 h-2 rounded-full ${statusDot(gaugeSession.status)}`} />
                   <span className={`text-xs font-bold ${statusColor(gaugeSession.status)}`}>
                     {gaugeSession.status === "paused" ? "PAUSED" : "SCRAPING"}
                   </span>
-                  <span className="text-xs text-[hsl(var(--foreground)/0.85)] font-medium truncate">
+                  <span className="text-xs text-[hsl(var(--foreground)/0.85)] font-medium truncate max-w-[220px] sm:max-w-none">
                     {(gaugeSession.niches ?? []).slice(0, 3).join(", ")}
                   </span>
-                  <span className="text-xs text-gray-600">·</span>
-                  <span className="text-xs text-[hsl(var(--muted-foreground))]">{(gaugeSession.countries ?? []).join(", ")}</span>
+                  <span className="text-xs text-[hsl(var(--muted-foreground))]">·</span>
+                  <span className="text-xs text-[hsl(var(--muted-foreground))] truncate">{(gaugeSession.countries ?? []).join(", ")}</span>
                 </div>
 
                 {/* Progress bar */}
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-xs text-[hsl(var(--muted-foreground))]">
+                  <div className="flex items-center justify-between gap-3 text-xs text-[hsl(var(--muted-foreground))]">
                     <span className="tabular-nums">{fmt(gaugeSession.leadsCount)} / {fmt(gaugeSession.targetVolume)} leads</span>
-                    <span className="text-gray-600 tabular-nums">ETA {etaStr(remaining, lpm)}</span>
+                    <span className="text-[hsl(var(--muted-foreground))] tabular-nums shrink-0">ETA {etaStr(remaining, lpm)}</span>
                   </div>
                   <div className="h-2 bg-[hsl(var(--muted))] rounded-full overflow-hidden relative">
                     <div
@@ -650,10 +652,10 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       }}
                     />
                   </div>
-                  <div className="flex gap-3 text-xs">
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
                     <span className="text-blue-400 tabular-nums">{fmt(gaugeSession.emailCount)} emails</span>
-                    <span className="text-gray-600">{progressPct}% done</span>
-                    <span className="text-gray-600 tabular-nums">{fmt(remaining)} remaining</span>
+                    <span className="text-[hsl(var(--muted-foreground))]">{progressPct}% done</span>
+                    <span className="text-[hsl(var(--muted-foreground))] tabular-nums">{fmt(remaining)} remaining</span>
                   </div>
                 </div>
 
@@ -718,7 +720,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
         )}
 
         {loading && (
-          <div className="h-20 flex items-center justify-center text-gray-600 text-sm gap-2">
+          <div className="h-20 flex items-center justify-center text-[hsl(var(--muted-foreground))] text-sm gap-2">
             <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
@@ -734,7 +736,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
           <div className="w-60 shrink-0 space-y-2 hidden md:block">
             <h2 className="text-xs font-semibold text-[hsl(var(--muted-foreground))] uppercase tracking-wider px-1">Sessions</h2>
             {sessions.length === 0 && !loading && (
-              <p className="text-xs text-gray-600 px-1">No sessions yet — start a scrape!</p>
+              <p className="text-xs text-[hsl(var(--muted-foreground))] px-1">No sessions yet — start a scrape!</p>
             )}
             <div className="space-y-1.5 max-h-[calc(100vh-400px)] overflow-y-auto pr-1">
               {sessions.map((s) => {
@@ -755,15 +757,15 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                           </span>
                         )}
                       </div>
-                      <span className="text-xs text-gray-600">{timeAgo(s.startedAt)}</span>
+                      <span className="text-xs text-[hsl(var(--muted-foreground))]">{timeAgo(s.startedAt)}</span>
                     </div>
                     <p className="text-xs text-[hsl(var(--foreground)/0.85)] font-medium truncate">
                       {(s.niches ?? []).slice(0, 2).join(", ")}{(s.niches ?? []).length > 2 ? " …" : ""}
                     </p>
-                    <p className="text-xs text-gray-600 truncate mt-0.5">{(s.countries ?? []).join(", ")}</p>
+                    <p className="text-xs text-[hsl(var(--muted-foreground))] truncate mt-0.5">{(s.countries ?? []).join(", ")}</p>
                     <div className="flex items-center gap-2 mt-1.5">
                       <span className="text-xs text-[hsl(var(--foreground))] font-bold tabular-nums">{fmt(s.leadsCount)}</span>
-                      <span className="text-xs text-gray-600">leads</span>
+                      <span className="text-xs text-[hsl(var(--muted-foreground))]">leads</span>
                       <span className="text-xs text-blue-400 tabular-nums">{fmt(s.emailCount)} em</span>
                     </div>
                     {(s.status === "running" || s.status === "paused") && (
@@ -780,7 +782,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                         data-testid={`btn-restart-${s.id}`}
                         disabled={!!actionLoading}
                         onClick={(e) => { e.stopPropagation(); sessionAction(s.id, "restart"); }}
-                        className="mt-1.5 flex items-center gap-1 px-2 py-0.5 bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] text-xs rounded border border-[hsl(var(--border))] transition disabled:opacity-40"
+                        className="mt-1.5 flex items-center gap-1 px-2 py-0.5 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] text-xs rounded border border-[hsl(var(--border))] transition disabled:opacity-40"
                       >
                         <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -873,7 +875,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
                         hasEmailOnly
                           ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
-                          : "bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
+                          : "bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
                       }`}
                     >
                       <span>Emails Only</span>
@@ -886,7 +888,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
                         contactOnly
                           ? "bg-teal-500/20 text-teal-300 border-teal-500/40"
-                          : "bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
+                          : "bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
                       }`}
                     >
                       <span>People Only</span>
@@ -898,7 +900,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       className={`flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition ${
                         pitchFormOnly
                           ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
-                          : "bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
+                          : "bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
                       }`}
                     >
                       <span>Pitch Form Only</span>
@@ -924,7 +926,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                     </button>
                     <button data-testid={`btn-csv-email-${selectedSession.id}`}
                       onClick={() => downloadCSV(selectedSession.id, true)}
-                      className="flex items-center gap-1 px-2.5 py-2 bg-green-700 hover:bg-green-600 text-[hsl(var(--foreground))] text-xs rounded-lg border border-green-600 transition">
+                      className="flex items-center gap-1 px-2.5 py-2 bg-[hsl(var(--primary)/0.85)] hover:bg-[hsl(var(--primary))] text-[hsl(var(--foreground))] text-xs rounded-lg border border-[hsl(var(--primary)/0.4)] transition">
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
                       </svg>
@@ -932,7 +934,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                     </button>
                     <button data-testid={`btn-csv-${selectedSession.id}`}
                       onClick={() => downloadCSV(selectedSession.id, false)}
-                      className="flex items-center gap-1 px-2.5 py-2 bg-[hsl(var(--muted))] hover:bg-gray-700 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] text-xs rounded-lg border border-[hsl(var(--border))] transition">
+                      className="flex items-center gap-1 px-2.5 py-2 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] text-xs rounded-lg border border-[hsl(var(--border))] transition">
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
                       </svg>
@@ -1013,7 +1015,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
             {(selectedId !== null || isSearchMode) && (
               <div className="overflow-x-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
                 {(leadsLoading && !isSearchMode) || (searchLoading && isSearchMode) ? (
-                  <div className="flex items-center justify-center py-16 text-gray-600 text-sm gap-2">
+                  <div className="flex items-center justify-center py-16 text-[hsl(var(--muted-foreground))] text-sm gap-2">
                     <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
@@ -1021,7 +1023,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                     {isSearchMode ? "Searching…" : "Loading leads…"}
                   </div>
                 ) : displayLeads.length === 0 ? (
-                  <div className="flex items-center justify-center py-16 text-gray-600 text-sm">
+                  <div className="flex items-center justify-center py-16 text-[hsl(var(--muted-foreground))] text-sm">
                     {isSearchMode
                       ? `No results for "${debouncedQ}"`
                       : (pitchFormOnly || hasEmailOnly || contactOnly || investorTypeFilter || geoFocusFilter)
@@ -1209,7 +1211,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                             ) : (
                               <span className="text-gray-700 italic block mt-0.5">no named contact</span>
                             )}
-                            {lead.address && <span className="text-gray-600 truncate block mt-0.5">{lead.address}</span>}
+                            {lead.address && <span className="text-[hsl(var(--muted-foreground))] truncate block mt-0.5">{lead.address}</span>}
                           </td>
                           <td className="px-3 py-2 hidden sm:table-cell">
                             <span className="px-1.5 py-0.5 bg-gray-700/60 text-[hsl(var(--foreground)/0.85)] rounded text-xs">{lead.niche}</span>
@@ -1253,7 +1255,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                               <span className="text-gray-700">—</span>
                             )}
                             {lead.contactPhone && lead.phone && lead.phone !== lead.contactPhone && (
-                              <span className="text-[10px] text-gray-600 block">{lead.phone}</span>
+                              <span className="text-[10px] text-[hsl(var(--muted-foreground))] block">{lead.phone}</span>
                             )}
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap hidden lg:table-cell">
@@ -1305,11 +1307,11 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                 <div className="flex items-center gap-1.5">
                   <button disabled={leadsPage <= 1}
                     onClick={() => { const p = leadsPage - 1; setLeadsPage(p); fetchLeads(selectedId!, p); }}
-                    className="px-2.5 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded text-xs hover:bg-gray-700 disabled:opacity-30 transition">← Prev</button>
-                  <span className="text-gray-600 px-1 tabular-nums">p.{leadsPage}</span>
+                    className="px-2.5 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded text-xs hover:bg-[hsl(var(--muted)/0.8)] disabled:opacity-30 transition">← Prev</button>
+                  <span className="text-[hsl(var(--muted-foreground))] px-1 tabular-nums">p.{leadsPage}</span>
                   <button disabled={leadsPage * LEADS_PER_PAGE >= leadsTotal}
                     onClick={() => { const p = leadsPage + 1; setLeadsPage(p); fetchLeads(selectedId!, p); }}
-                    className="px-2.5 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded text-xs hover:bg-gray-700 disabled:opacity-30 transition">Next →</button>
+                    className="px-2.5 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded text-xs hover:bg-[hsl(var(--muted)/0.8)] disabled:opacity-30 transition">Next →</button>
                 </div>
               </div>
             )}
