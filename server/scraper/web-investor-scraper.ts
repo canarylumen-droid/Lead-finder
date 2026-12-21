@@ -178,11 +178,11 @@ async function searchWebForInvestorSites(
       pageNum++;
       const ok = await withTimeout(
         page.goto(nextUrl, { waitUntil: "domcontentloaded", timeout: 18_000 }),
-        22_000,
+        14_000,
         null,
       );
       if (!ok) break;
-      await sleep(1_000);
+      await sleep(350);
 
       const res = await page.evaluate(() => {
         const body = document.body?.innerText?.toLowerCase() || "";
@@ -269,6 +269,9 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
     await discoverFromQueries(queries, 6);
 
     console.log(`[web-investors] session=${sessionId} | discovered ${discoveredOrigins.size} unique investor websites (wave 1)`);
+
+    // Start processing immediately so leads appear while we keep discovering
+    await processOrigins(Array.from(discoveredOrigins.entries()).filter(([o]) => !processedOrigins.has(o)));
 
     // Wave 2: broader directory/open-web queries when we still need more leads
     if (!cancelledSessions.has(sessionId) && state.leadsCount < targetVolume && discoveredOrigins.size < Math.max(120, targetVolume * 2)) {
