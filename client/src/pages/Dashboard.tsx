@@ -850,13 +850,11 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                       <svg className={`w-3.5 h-3.5 ${enrichingContacts ? 'animate-pulse' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
                       <span className="hidden lg:inline">{enrichingContacts ? "Enriching..." : "Enrich"}</span>
                     </button>
-                    <button data-testid={`btn-csv-email-${selectedSession.id}`} onClick={() => downloadCSV(selectedSession.id, true)} title="Export emails CSV" className="inline-flex items-center gap-1.5 px-2.5 py-2 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg border border-[hsl(var(--border))] transition">
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                      <span className="hidden lg:inline">Emails CSV</span>
+                    <button data-testid={`btn-csv-email-${selectedSession.id}`} onClick={() => downloadCSV(selectedSession.id, true)} title="Export emails CSV" aria-label="Export emails CSV" className="inline-flex items-center justify-center w-9 h-9 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--foreground)/0.85)] rounded-lg border border-[hsl(var(--border))] transition shrink-0">
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
                     </button>
-                    <button data-testid={`btn-csv-${selectedSession.id}`} onClick={() => downloadCSV(selectedSession.id, false)} title="Export all CSV" className="inline-flex items-center gap-1.5 px-2.5 py-2 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--foreground)/0.85)] text-xs rounded-lg border border-[hsl(var(--border))] transition">
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                      <span className="hidden lg:inline">All CSV</span>
+                    <button data-testid={`btn-csv-${selectedSession.id}`} onClick={() => downloadCSV(selectedSession.id, false)} title="Export all CSV" aria-label="Export all CSV" className="inline-flex items-center justify-center w-9 h-9 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--foreground)/0.85)] rounded-lg border border-[hsl(var(--border))] transition shrink-0">
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                     </button>
                   </div>
                 )}

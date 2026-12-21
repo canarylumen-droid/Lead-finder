@@ -115,7 +115,7 @@ export default function Layout({ user, onLogout, children }: {
       </aside>
 
       {/* Mobile */}
-      <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
+      <div className="flex flex-col flex-1 min-w-0 overflow-hidden overflow-x-hidden">
         {/* Top bar */}
         <header className="md:hidden flex items-center justify-between px-4 py-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--card))] shrink-0 z-30">
           <div className="flex items-center gap-2 min-w-0">
