@@ -70,8 +70,8 @@ const SOURCE_OPTIONS: Array<{
 
 const SOURCE_GROUP_LABELS: Array<{ group: "all" | "investors" | "businesses"; label: string }> = [
   { group: "all", label: "Run everything" },
-  { group: "investors", label: "Find investors (VCs, angels, funds)" },
-  { group: "businesses", label: "Find local businesses" },
+  { group: "investors", label: "Investor leads (angels, VCs, funds)" },
+  { group: "businesses", label: "Business leads (local / B2B people)" },
 ];
 
 const VOLUME_PRESETS = [25, 100, 500, 1_000, 5_000, 10_000];

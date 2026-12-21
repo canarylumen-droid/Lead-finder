@@ -224,6 +224,7 @@ function Speedometer({ lpm, maxLpm = 30 }: { lpm: number; maxLpm?: number }) {
 export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const [sessions, setSessions]           = useState<Session[]>([]);
   const [loading, setLoading]             = useState(true);
+  const [pollerNow, setPollerNow]         = useState(Date.now());
   const [selectedId, setSelectedId]       = useState<number | null>(null);
   const [leads, setLeads]                 = useState<Lead[]>([]);
   const [leadsPage, setLeadsPage]         = useState(1);
@@ -497,12 +498,22 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const displayLeads    = isSearchMode ? searchResults : leads;
   const selectedSession = sessions.find((s) => s.id === selectedId);
 
+  // Live tick for speedometer
+  useEffect(() => {
+    const running = selectedSession?.status === "running" || activeSessions.length > 0;
+    if (!running) return;
+    const id = setInterval(() => setPollerNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [activeSessions.length, selectedSession?.status, selectedSession?.id]);
+
   // Pick the gauge session: selected if running/paused, else first running
   const gaugeSession = (selectedSession?.status === "running" || selectedSession?.status === "paused")
     ? selectedSession
     : activeSessions[0] ?? pausedList[0];
 
-  const lpm        = gaugeSession?.leadsPerMinute ?? 0;
+  const elapsedMinutes = gaugeSession ? Math.max(1/60, (pollerNow - (gaugeSession.startTime ?? pollerNow)) / 60000) : 1;
+  const liveLpm = gaugeSession && gaugeSession.leadsCount > 0 ? (gaugeSession.leadsCount / elapsedMinutes) : 0;
+  const lpm = (gaugeSession?.leadsPerMinute && gaugeSession.leadsPerMinute > 0) ? gaugeSession.leadsPerMinute : liveLpm;
   const progressPct = gaugeSession
     ? Math.min(100, Math.round((gaugeSession.leadsCount / Math.max(1, gaugeSession.targetVolume)) * 100))
     : 0;
