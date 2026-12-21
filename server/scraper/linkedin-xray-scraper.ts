@@ -455,53 +455,52 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
                 );
 
                 if (leadId) {
-                  if (snippetEmails.length > 0) {
-                    const directEmail = snippetEmails[0];
-                    emailLimit(async () => {
-                      const check = await verifyEmailAddress(directEmail, { smtpCheck: verifySmtp });
-                      await updateLeadEmail(leadId, sessionId, state, directEmail, check.valid, "web_snippet", check.status);
-                    }).catch(() => {});
-                  } else if (firmWebsite) {
-                    emailLimit(async () => {
-                      const emailRes = await withTimeout(
-                        findEmailForPerson({
-                          websiteUrl: firmWebsite,
-                          firstName,
-                          lastName,
-                          allowPatternFallback: includeEmailPatterns,
-                          verifySmtp,
-                        }),
-                        16_000,
-                        null,
-                      );
-                      if (emailRes) {
-                        await updateLeadEmail(
-                          leadId,
-                          sessionId,
-                          state,
-                          emailRes.email,
-                          emailRes.verified,
-                          emailRes.source,
-                          emailRes.emailStatus,
-                        );
-                      } else {
-                        markLeadEmailFailed(leadId);
+                  emailLimit(async () => {
+                    try {
+                      if (snippetEmails.length > 0) {
+                        const directEmail = snippetEmails[0];
+                        if (!isAngelMode || personalishMailbox(directEmail)) {
+                          const check = await verifyEmailAddress(directEmail, { smtpCheck: verifySmtp });
+                          await updateLeadEmail(leadId, sessionId, state, directEmail, check.valid, "web_snippet", check.status);
+                          return;
+                        }
                       }
-                    }).catch(() => {});
-                  } else {
-                    const hint = finalFirm || q.niche.split("·")[0]?.trim() || "Investor";
-                    emailLimit(async () => {
+
+                      if (firmWebsite) {
+                        const emailRes = await withTimeout(
+                          findEmailForPerson({
+                            websiteUrl: firmWebsite,
+                            firstName,
+                            lastName,
+                            allowPatternFallback: includeEmailPatterns,
+                            verifySmtp,
+                          }),
+                          12_000,
+                          null,
+                        );
+                        if (emailRes && (!isAngelMode || personalishMailbox(emailRes.email))) {
+                          await updateLeadEmail(leadId, sessionId, state, emailRes.email, emailRes.verified, emailRes.source, emailRes.emailStatus);
+                          return;
+                        }
+                      }
+
+                      const hint = (finalFirm && finalFirm !== "-" && finalFirm.toLowerCase() !== "linkedin")
+                        ? finalFirm
+                        : (q.niche.split(" - ")[0]?.trim() || "investor");
                       const foundEmail = await firmLookupLimit(() =>
-                        huntPersonEmailInWebSnippets(browser!, parsed.name, hint),
+                        withTimeout(huntPersonEmailInWebSnippets(browser!, parsed.name, hint), 12_000, null),
                       );
                       if (foundEmail && (!isAngelMode || personalishMailbox(foundEmail))) {
                         const check = await verifyEmailAddress(foundEmail, { smtpCheck: verifySmtp });
                         await updateLeadEmail(leadId, sessionId, state, foundEmail, check.valid, "web_snippet", check.status);
-                      } else {
-                        markLeadEmailFailed(leadId);
+                        return;
                       }
-                    }).catch(() => {});
-                  }
+
+                      markLeadEmailFailed(leadId);
+                    } catch {
+                      markLeadEmailFailed(leadId);
+                    }
+                  }).catch(() => { try { markLeadEmailFailed(leadId); } catch {} });
                 }
               }
 
