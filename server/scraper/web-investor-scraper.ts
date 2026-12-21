@@ -1,4 +1,4 @@
-import { chromium, type Browser } from "playwright-chromium";
+﻿import { chromium, type Browser } from "playwright-chromium";
 import pLimit from "p-limit";
 import * as cheerio from "cheerio";
 import {
@@ -244,39 +244,76 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
     console.log(`[web-investors] session=${sessionId} | queries=${queries.length} | target=${targetVolume}`);
 
     const discoveredOrigins = new Map<string, { niche: string; city: string; country: string }>();
-    const queryLimit = pLimit(6);
+    const processedOrigins = new Set<string>();
+    const queryLimit = pLimit(8);
+
+    const discoverFromQueries = async (qs: Array<{ query: string; niche: string; city: string; country: string }>, maxPages = 6) => {
+      await Promise.all(
+        qs.map((q) =>
+          queryLimit(async () => {
+            if (cancelledSessions.has(sessionId)) return;
+            if (state.leadsCount >= targetVolume) return;
+            if (discoveredOrigins.size >= Math.max(300, targetVolume * 5)) return;
+            const found = await searchWebForInvestorSites(browser!, q.query, maxPages);
+            for (const origin of found) {
+              if (!discoveredOrigins.has(origin) && !processedOrigins.has(origin)) {
+                discoveredOrigins.set(origin, { niche: q.niche, city: q.city, country: q.country });
+              }
+            }
+          }),
+        ),
+      );
+    };
 
     // Phase 1: Scan web across queries to collect VC / Angel / Fund domains
-    await Promise.all(
-      queries.slice(0, 40).map((q) =>
-        queryLimit(async () => {
-          if (cancelledSessions.has(sessionId)) return;
-          if (discoveredOrigins.size >= Math.max(40, targetVolume * 2)) return;
-          const found = await searchWebForInvestorSites(browser!, q.query, 4);
-          for (const origin of found) {
-            if (!discoveredOrigins.has(origin)) {
-              discoveredOrigins.set(origin, { niche: q.niche, city: q.city, country: q.country });
-            }
-          }
-        }),
-      ),
-    );
+    await discoverFromQueries(queries, 6);
+
+    console.log(`[web-investors] session=${sessionId} | discovered ${discoveredOrigins.size} unique investor websites (wave 1)`);
+
+    // Wave 2: broader directory/open-web queries when we still need more leads
+    if (!cancelledSessions.has(sessionId) && state.leadsCount < targetVolume && discoveredOrigins.size < Math.max(120, targetVolume * 2)) {
+      const sectors = config.niches.length > 0 ? config.niches : ["startup", "technology"];
+      const types = config.investorTypes && config.investorTypes.length > 0 ? config.investorTypes : ["angel investor", "venture capital"];
+      const extra: Array<{ query: string; niche: string; city: string; country: string }> = [];
+      for (const type of types) {
+        for (const sector of sectors.slice(0, 4)) {
+          const t = type.toLowerCase();
+          const qs = t.includes("angel")
+            ? [
+                `site:openvc.app "angel" "${sector}" "investor"`,
+                `"angel investor" "${sector}" "email" "portfolio" "contact"`,
+                `"angel investor" "${sector}" "write to" OR "contact me" "startup"`,
+                `"solo angel investor" "${sector}" "investments" "reach out"`,
+                `"seed angel" "${sector}" "personal website" "investor"`,
+              ]
+            : [
+                `site:openvc.app "${type}" "${sector}"`,
+                `"${type}" "${sector}" "partner" "email" "portfolio"`,
+                `"${type}" "${sector}" "team" "contact" "invest"`,
+                `"${type}" "${sector}" "fund" "apply" "founder"`,
+              ];
+          for (const q of qs) extra.push({ query: q, niche: sector, city: "Global", country: "Global" });
+        }
+      }
+      await discoverFromQueries(extra.slice(0, 80), 5);
+      console.log(`[web-investors] session=${sessionId} | discovered ${discoveredOrigins.size} unique investor websites (wave 2)`);
+    }
 
     await browser.close().catch(() => {});
     browser = null;
 
-    console.log(`[web-investors] session=${sessionId} | discovered ${discoveredOrigins.size} unique investor websites`);
-
-    // Phase 2: Deep crawl each discovered website for emails, team partners, and Pitch Us forms
+    // Phase 2+: Deep crawl discovered websites in waves until target met or exhausted
     const siteLimit = pLimit(15);
     const emailLimit = pLimit(60);
     const stageStr = stages.length > 0 ? stages.join(", ") : null;
     const sectorStr = niches.length > 0 ? niches.join(", ") : null;
 
-    await Promise.all(
-      Array.from(discoveredOrigins.entries()).map(([origin, meta]) =>
+    const processOrigins = async (entries: Array<[string, { niche: string; city: string; country: string }]>) => {
+      await Promise.all(entries.map(([origin, meta]) =>
         siteLimit(async () => {
           if (cancelledSessions.has(sessionId) || state.leadsCount >= targetVolume) return;
+          if (processedOrigins.has(origin)) return;
+          processedOrigins.add(origin);
           if (await waitIfPaused(sessionId, state)) return;
 
           const urls = [origin, ...CRAWL_PATHS.map((p) => `${origin}${p}`)];
@@ -297,7 +334,7 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
             const $ = cheerio.load(r.value.html);
             if (r.value.url === origin) {
               firmName = deriveFirmName($, origin);
-              // Page titles like "The Best Pitch Deck Examples" are not firms —
+              // Page titles like "The Best Pitch Deck Examples" are not firms -
               // drop the whole site instead of saving junk leads.
               if (looksLikeJunkPhrase(firmName)) return;
               description =
@@ -347,8 +384,7 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
           const geoFocus = extractGeoFocusFromText(ruleMeta.summaryText);
           if (config.onlyGlobalFounders && geoFocus === "regional") return;
 
-          // Respect the investor types the user picked (only when they did not
-          // pick every type — then we keep everything but label it properly).
+          // Respect the investor types the user picked (loose match to avoid dropping valid angels/micro VCs).
           if (strictTypes && ruleMeta.classified) {
             const wanted = selectedTypes.map((t) => t.toLowerCase());
             const got = (ruleMeta.investorType || "").toLowerCase();
@@ -444,7 +480,7 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
                       emailRes.emailStatus,
                     );
                   } else {
-                    // No email for this contact → let the firm's next contact
+                    // No email for this contact - let the firm's next contact
                     // replace it instead of the firm staying stuck emailless.
                     markLeadEmailFailed(leadId);
                   }
@@ -505,7 +541,7 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
                 sectors: ruleMeta.sectors,
                 checkSize: ruleMeta.checkSize,
                 geoFocus,
-                bio: description,
+                bio: pitchInfo.formKind ? `[${pitchInfo.formKind}] ${description ?? ""}`.trim() : description,
               },
               sessionId,
               state,
@@ -513,16 +549,55 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
             );
 
             if (leadId && bestSiteEmail) {
+              const knownEmail = bestSiteEmail;
               emailLimit(async () => {
-                const check = await verifyEmailAddress(bestSiteEmail, { smtpCheck: verifySmtp });
-                await updateLeadEmail(leadId, sessionId, state, bestSiteEmail, check.valid, "website_scraped", check.status);
+                const check = await verifyEmailAddress(knownEmail, { smtpCheck: verifySmtp });
+                await updateLeadEmail(leadId, sessionId, state, knownEmail, check.valid, "website_scraped", check.status);
               }).catch(() => {});
             }
           }
         }),
-      ),
-    );
+      ));
+    };
 
+    await processOrigins(Array.from(discoveredOrigins.entries()));
+
+    // Keep going if target not met: discover more origins and process them.
+    for (let wave = 3; wave <= 5 && !cancelledSessions.has(sessionId) && state.leadsCount < targetVolume; wave++) {
+      if (browser == null) {
+        browser = await chromium.launch({
+          headless: true,
+          args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+        });
+      }
+      const sectors = config.niches.length > 0 ? config.niches : ["startup", "technology"];
+      const types = config.investorTypes && config.investorTypes.length > 0 ? config.investorTypes : ["angel investor", "venture capital"];
+      const extra: Array<{ query: string; niche: string; city: string; country: string }> = [];
+      for (const type of types) {
+        for (const sector of sectors.slice(0, 4)) {
+          const t = type.toLowerCase();
+          const qs = t.includes("angel")
+            ? [
+                `"angel investor" "${sector}" "portfolio" "email" page ${wave}`,
+                `"startup angel" "${sector}" "contact" "invested in" ${wave}`,
+                `"operator angel investor" "${sector}" "reach me"`,
+              ]
+            : [
+                `"${type}" "${sector}" "portfolio companies" "contact" ${wave}`,
+                `"${type}" "${sector}" "investment team" "email"`,
+              ];
+          for (const q of qs) extra.push({ query: q, niche: sector, city: "Global", country: "Global" });
+        }
+      }
+      const before = discoveredOrigins.size;
+      await discoverFromQueries(extra.slice(0, 60), 5);
+      await browser.close().catch(() => {});
+      browser = null;
+      const newEntries = Array.from(discoveredOrigins.entries()).filter(([o]) => !processedOrigins.has(o));
+      console.log(`[web-investors] session=${sessionId} | wave ${wave} discovered +${discoveredOrigins.size - before} (new ${newEntries.length}) | leads=${state.leadsCount}/${targetVolume}`);
+      if (newEntries.length === 0) break;
+      await processOrigins(newEntries);
+    }
     const drainStart = Date.now();
     while (emailLimit.pendingCount > 0 || emailLimit.activeCount > 0) {
       if (Date.now() - drainStart > 300_000 || cancelledSessions.has(sessionId)) break;

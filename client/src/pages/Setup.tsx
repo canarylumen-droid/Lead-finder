@@ -438,23 +438,34 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                     Pick every type to keep everything we find (angels, funds, accelerators, family offices…).
                     Pick a few to only keep those. {selectedInvestorTypes.length}/{INVESTOR_TYPE_PRESETS.length} selected.
                   </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {INVESTOR_TYPE_PRESETS.map((tp) => {
-                      const sel = selectedInvestorTypes.includes(tp);
-                      return (
-                        <button
-                          key={tp}
-                          type="button"
-                          data-testid={`investor-type-${tp}`}
-                          onClick={() => toggleItem(selectedInvestorTypes, setSelectedInvestorTypes, tp)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
-                            sel ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"
-                          }`}
-                        >
-                          {tp}
-                        </button>
-                      );
-                    })}
+                  <div className="space-y-2">
+                    {[
+                      { label: "Individual / Angel", items: ["Angel Investor", "Syndicate"] },
+                      { label: "VC Funds", items: ["VC Firm", "Micro VC", "Seed Fund", "Growth Equity", "Accelerator"] },
+                      { label: "Strategic / Other", items: ["Corporate VC", "Family Office"] },
+                    ].map((group) => (
+                      <div key={group.label}>
+                        <p className="text-[10px] uppercase tracking-wider text-[hsl(var(--muted-foreground))] mb-1.5">{group.label}</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {group.items.filter((tp) => INVESTOR_TYPE_PRESETS.includes(tp)).map((tp) => {
+                            const sel = selectedInvestorTypes.includes(tp);
+                            return (
+                              <button
+                                key={tp}
+                                type="button"
+                                data-testid={`investor-type-${tp}`}
+                                onClick={() => toggleItem(selectedInvestorTypes, setSelectedInvestorTypes, tp)}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+                                  sel ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"
+                                }`}
+                              >
+                                {tp}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
