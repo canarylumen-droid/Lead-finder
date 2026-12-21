@@ -110,7 +110,7 @@ function etaStr(remaining: number, lpm: number): string {
   return Math.floor(mins / 60) + "h " + (mins % 60) + "m";
 }
 
-// â”€â”€ Animated number hook â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -- Animated number hook --
 function useAnimNum(target: number, ms = 500): number {
   const [cur, setCur] = useState(target);
   const prev = useRef(target);
@@ -127,7 +127,7 @@ function useAnimNum(target: number, ms = 500): number {
   return cur;
 }
 
-// â”€â”€ SVG Speedometer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -- SVG Speedometer --
 function Speedometer({ lpm, maxLpm = 30 }: { lpm: number; maxLpm?: number }) {
   const frac = Math.min(1, Math.max(0, lpm / maxLpm));
   const cx = 100, cy = 105, R = 82, needleLen = 68;
@@ -140,7 +140,7 @@ function Speedometer({ lpm, maxLpm = 30 }: { lpm: number; maxLpm?: number }) {
     return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)] as [number, number];
   };
 
-  // Background arc: 9 o'clock (180°) â†’ 3 o'clock (360°), going clockwise over the top
+  // Background arc: 9 o'clock (180deg) -> 3 o'clock (360deg), going clockwise over the top
   const [bx1, by1] = toXY(180);
   const [bx2, by2] = toXY(360);
 
@@ -1023,7 +1023,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                                 rel="noopener noreferrer"
                                 className="px-1.5 py-0.5 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 rounded text-[10px] inline-flex items-center gap-1"
                               >
-                                Pitch Us â†—
+                                Pitch Us {"->"}
                               </a>
                             ) : lead.hasPitchForm === 1 ? (
                               <span className="px-1.5 py-0.5 bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 rounded text-[10px]">
@@ -1174,7 +1174,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                           <td className="px-3 py-2 whitespace-nowrap text-[hsl(var(--muted-foreground))] hidden lg:table-cell">{lead.city}</td>
                           <td className="px-3 py-2 whitespace-nowrap text-[hsl(var(--muted-foreground))] hidden xl:table-cell">{lead.country}</td>
                           <td className="px-3 py-2 whitespace-nowrap hidden lg:table-cell">
-                            {lead.rating ? <span className="text-yellow-400">â˜… {lead.rating}</span> : <span className="text-gray-700">-</span>}
+                            {lead.rating ? <span className="text-yellow-400">* {lead.rating}</span> : <span className="text-gray-700">-</span>}
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap text-[hsl(var(--muted-foreground))] tabular-nums hidden lg:table-cell">
                             {lead.reviewsCount != null ? lead.reviewsCount : <span className="text-gray-700">-</span>}
@@ -1210,11 +1210,11 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                 <div className="flex items-center gap-1.5">
                   <button disabled={leadsPage <= 1}
                     onClick={() => { const p = leadsPage - 1; setLeadsPage(p); fetchLeads(selectedId!, p); }}
-                    className="px-2.5 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded text-xs hover:bg-[hsl(var(--muted)/0.8)] disabled:opacity-30 transition">â† Prev</button>
+                    className="px-2.5 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded text-xs hover:bg-[hsl(var(--muted)/0.8)] disabled:opacity-30 transition">{"<- Prev"}</button>
                   <span className="text-[hsl(var(--muted-foreground))] px-1 tabular-nums">p.{leadsPage}</span>
                   <button disabled={leadsPage * LEADS_PER_PAGE >= leadsTotal}
                     onClick={() => { const p = leadsPage + 1; setLeadsPage(p); fetchLeads(selectedId!, p); }}
-                    className="px-2.5 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded text-xs hover:bg-[hsl(var(--muted)/0.8)] disabled:opacity-30 transition">Next â†’</button>
+                    className="px-2.5 py-1 bg-[hsl(var(--muted))] border border-[hsl(var(--border))] rounded text-xs hover:bg-[hsl(var(--muted)/0.8)] disabled:opacity-30 transition">{"Next ->"}</button>
                 </div>
               </div>
             )}
