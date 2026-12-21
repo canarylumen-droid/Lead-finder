@@ -47,3 +47,15 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: hsl(var(--muted-foreground));
 }
+
+
+/* hover polish */
+button, a, [role="button"], .cursor-pointer {
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+button:hover:not(:disabled), a:hover, [role="button"]:hover {
+  transform: translateY(-1px);
+}
+button:active:not(:disabled), a:active, [role="button"]:active {
+  transform: translateY(0px);
+}
