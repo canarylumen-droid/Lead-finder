@@ -132,10 +132,10 @@ async function findFirmWebsite(browser: Browser, firmName: string): Promise<stri
         waitUntil: "domcontentloaded",
         timeout: 15_000,
       }),
-      18_000,
+      12_000,
       null,
     );
-    await sleep(800);
+    await sleep(300);
     const hrefs = await page.evaluate(() => {
       return Array.from(document.querySelectorAll("div.algo h3 a"))
         .map((a) => a.getAttribute("href") || "")
@@ -218,12 +218,12 @@ async function huntPersonEmailInWebSnippets(
     await withTimeout(
       page.goto(`https://search.yahoo.com/search?p=${encodeURIComponent(q)}`, {
         waitUntil: "domcontentloaded",
-        timeout: 14_000,
+        timeout: 10_000,
       }),
       17_000,
       null,
     );
-    await sleep(700);
+    await sleep(300);
     const text = await page.evaluate(() => {
       return Array.from(document.querySelectorAll("div.algo"))
         .map((d) => d.textContent || "")
@@ -304,12 +304,12 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
               pageNum++;
 
               const navOk = await withTimeout(
-                page.goto(nextUrl, { waitUntil: "domcontentloaded", timeout: 20_000 }),
+                page.goto(nextUrl, { waitUntil: "domcontentloaded", timeout: 12_000 }),
                 25_000,
                 null,
               );
               if (!navOk) break;
-              await sleep(1_200 + Math.floor(Math.random() * 1_000));
+              await sleep(400);
 
               const pageData = await page.evaluate(() => {
                 const body = document.body?.innerText?.toLowerCase() || "";
