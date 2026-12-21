@@ -407,6 +407,13 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
                 const ruleCheck = extractCheckSizeFromText(snippetText);
                 const geoFocus = extractGeoFocusFromText(item.snippet ?? "");
 
+                // In investor mode, keep only profiles that actually look like investors/decision makers.
+                if (selectedTypes.length > 0) {
+                  const investorSignal = /investor|venture|angel|partner|general partner|managing partner|vc\b|capital|fund|family office|scout|syndicate|startup advisor|lp\b|principal|head of investments/i;
+                  const text = `${item.title ?? ""} ${item.snippet ?? ""} ${parsed.firm ?? ""}`;
+                  if (!investorSignal.test(text)) continue;
+                }
+
                 // Global-founder check
                 if (config.onlyGlobalFounders && geoFocus === "regional") continue;
 
