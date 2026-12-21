@@ -1031,6 +1031,39 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                         : "No leads yet — scraping is starting…"}
                   </div>
                 ) : (selectedSession?.sourceType && selectedSession.sourceType !== "google_maps") || displayLeads.some((l) => l.sourceType && l.sourceType !== "google_maps") ? (
+                  <>
+                  <div className="md:hidden divide-y divide-[hsl(var(--border))]">
+                    {displayLeads.map((lead) => (
+                      <div key={lead.id} className="p-3 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-medium text-sm text-[hsl(var(--foreground))] truncate">{lead.name}</span>
+                              {lead.sourceType && SOURCE_BADGES[lead.sourceType] && <span className={`px-1.5 py-0.5 rounded text-[9px] border ${SOURCE_BADGES[lead.sourceType].cls}`}>{SOURCE_BADGES[lead.sourceType].label}</span>}
+                            </div>
+                            <div className="text-xs text-[hsl(var(--muted-foreground))] truncate">{lead.firmName || lead.address || ""}{lead.roleTitle ? " · " + lead.roleTitle : ""}</div>
+                          </div>
+                          {lead.investorType && <span className="px-1.5 py-0.5 bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 rounded text-[9px] shrink-0">{lead.investorType}</span>}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 text-[10px]">
+                          {lead.stages && <span className="px-1.5 py-0.5 bg-purple-500/10 text-purple-300 rounded">{lead.stages}</span>}
+                          {lead.checkSize && <span className="px-1.5 py-0.5 bg-[hsl(var(--muted))] text-[hsl(var(--foreground)/0.85)] rounded">{lead.checkSize}</span>}
+                          {lead.geoFocus === "global" && <span className="px-1.5 py-0.5 bg-emerald-500/10 text-emerald-300 rounded">Global</span>}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="min-w-0">
+                            {lead.email ? <a href={"mailto:"+lead.email} className="text-blue-400 text-xs truncate block max-w-[220px]">{lead.email}</a> : <span className="text-xs text-[hsl(var(--muted-foreground))]">No email</span>}
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {lead.pitchFormUrl && <a href={lead.pitchFormUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] px-2 py-1 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">Pitch</a>}
+                            {lead.website && <a href={lead.website} target="_blank" rel="noopener noreferrer" className="text-[10px] px-2 py-1 rounded bg-[hsl(var(--muted))] text-[hsl(var(--foreground)/0.85)] border border-[hsl(var(--border))]">Web</a>}
+                            {lead.linkedinUrl && <a href={lead.linkedinUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] px-2 py-1 rounded bg-sky-500/10 text-sky-300 border border-sky-500/20">in</a>}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="hidden md:block overflow-x-auto">
                   <table className="w-full min-w-[980px] text-xs">
                     <thead>
                       <tr className="border-b border-[hsl(var(--border))]/80 text-left">
