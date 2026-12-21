@@ -524,7 +524,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   return (
     <div className="min-h-full bg-[hsl(var(--background))] text-[hsl(var(--foreground))]">
 
-      <div className="max-w-7xl mx-auto w-full px-3 sm:px-4 py-4 sm:py-6 space-y-4">
+      <div className="max-w-7xl mx-auto w-full min-w-0 px-3 sm:px-4 py-4 sm:py-6 space-y-4">
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">

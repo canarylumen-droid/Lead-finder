@@ -61,7 +61,7 @@ const SKIP_HOSTS = [
 ];
 
 const INVESTOR_SITE_KEYWORDS =
-  /\b(venture capital|venture fund|ventures|seed fund|angel investor|angel group|family office|early[- ]stage|pre[- ]seed|portfolio companies|founders|pitch us|submit (?:your )?deck|invest in)\b/i;
+  /\b(venture capital|venture fund|ventures|seed fund|angel investor|angel group|angel syndicate|family office|solo gp|micro vc|early[- ]stage|pre[- ]seed|portfolio companies|founders|pitch us|submit (?:your )?deck|invest in|operator investor|startup investor|back founders)\b/i;
 
 const CRAWL_PATHS = [
   "/pitch",
@@ -77,7 +77,7 @@ const CRAWL_PATHS = [
   "/about",
 ];
 
-const MAX_WEB_QUERIES = 60;
+const MAX_WEB_QUERIES = 80;
 
 function buildWebQueries(config: WebInvestorConfig): Array<{ query: string; niche: string; city: string; country: string }> {
   const sectors = config.niches.length > 0 ? config.niches : ["startup", "technology"];
@@ -89,16 +89,34 @@ function buildWebQueries(config: WebInvestorConfig): Array<{ query: string; nich
 
   const queries: Array<{ query: string; niche: string; city: string; country: string }> = [];
 
-  // Round-robin across investor types (not just the first four) so selecting
-  // every investor type actually searches for every investor type.
+  // Round-robin across investor types so selecting every type actually searches for every type.
   outer: for (const city of cities) {
     for (const invType of types) {
+      const t = invType.toLowerCase();
       for (const sector of sectors) {
         const stageStr = stages.slice(0, 2).join(" OR ");
-        const templates = [
-          `"${invType}" ("pitch us" OR "submit your deck" OR "submit pitch" OR "apply") "${sector}" ${city}`.trim(),
-          `"${invType}" ("${stageStr}") "${sector}" ("team" OR "partners" OR "contact") ${city}`.trim(),
-        ];
+        const templates = t.includes("angel")
+          ? [
+              `"angel investor" "${sector}" ${city} ("portfolio" OR "investments" OR "contact" OR "email")`.trim(),
+              `"individual angel investor" "${sector}" ${city} ("about" OR "investments" OR "founder")`.trim(),
+              `"angel syndicate lead" "${sector}" ${city} ("contact" OR "team" OR "apply")`.trim(),
+              `"operator angel investor" "${sector}" ${stageStr} ${city}`.trim(),
+            ]
+          : t.includes("micro")
+          ? [
+              `"micro vc fund" "${sector}" ${stageStr} ${city} ("pitch" OR "apply" OR "team" OR "partners")`.trim(),
+              `"micro venture capital fund" "${sector}" ${city} ("portfolio" OR "contact" OR "submit deck")`.trim(),
+              `"pre-seed micro fund" "${sector}" ${city} "pitch us"`.trim(),
+            ]
+          : t.includes("corporate")
+          ? [
+              `"corporate venture capital" "${sector}" ${city} ("ventures" OR "innovation fund" OR "pitch")`.trim(),
+              `"corporate vc" "${sector}" ${stageStr} ${city} ("apply" OR "contact" OR "team")`.trim(),
+            ]
+          : [
+              `"${invType}" ("pitch us" OR "submit your deck" OR "submit pitch" OR "apply") "${sector}" ${city}`.trim(),
+              `"${invType}" ("${stageStr}") "${sector}" ("team" OR "partners" OR "contact") ${city}`.trim(),
+            ];
         for (const q of templates) {
           if (queries.length >= MAX_WEB_QUERIES) break outer;
           queries.push({
@@ -187,6 +205,10 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
   const shouldFinalize = config.finalize !== false;
   const selectedTypes = (config.investorTypes ?? []).filter(Boolean);
   const strictTypes = selectedTypes.length > 0 && selectedTypes.length < ALL_INVESTOR_TYPES.length;
+  const isAngelMode = selectedTypes.some((t) => /angel/i.test(t));
+  const isMicroVcMode = selectedTypes.some((t) => /micro\s*vc|micro venture/i.test(t));
+  const roleMailbox = (e: string) => /^(info|contact|hello|support|sales|admin|office|team|enquiries|inquiries|press|media|jobs|careers|ir|investorrelations|deals|pitch)@/i.test(e);
+  const personalishMailbox = (e: string) => !roleMailbox(e);
   let browser: Browser | null = null;
 
   try {
@@ -276,16 +298,26 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
             .map((p) => (p.html ? cheerio.load(p.html)("title, h1, h2, h3, meta[name='description'], p, a").text().slice(0, 4000) : ""))
             .join(" ");
           const hasInvestorEmail = Array.from(siteEmails).some((e) => /^(pitch|deals|invest|founders|submit|partner|hello|contact|info)@/i.test(e));
-          if (!pitchInfo.hasPitchForm && allMembers.length === 0 && !hasInvestorEmail && !INVESTOR_SITE_KEYWORDS.test(combinedSiteText)) {
+          const hasAnyPersonalEmail = Array.from(siteEmails).some((e) => personalishMailbox(e));
+          const looksInvestor = INVESTOR_SITE_KEYWORDS.test(combinedSiteText);
+          if (!isAngelMode && !pitchInfo.hasPitchForm && allMembers.length === 0 && !hasInvestorEmail && !looksInvestor) {
+            return;
+          }
+          // Angel mode: accept personal/individual sites more easily, but still skip obvious non-investor junk
+          if (isAngelMode && !pitchInfo.hasPitchForm && allMembers.length === 0 && !hasAnyPersonalEmail && !hasInvestorEmail && !looksInvestor) {
             return;
           }
 
           const ruleMeta = extractMetadataFromPages(pages, origin, {
-            investorType: config.investorTypes?.[0] || "VC Firm",
+            investorType: config.investorTypes?.[0] || (isAngelMode ? "Angel Investor" : "VC Firm"),
             stages: stageStr,
             sectors: sectorStr,
             candidates: selectedTypes,
           });
+          if (isAngelMode && !/angel/i.test(ruleMeta.investorType || "")) {
+            // In angel-only mode, keep person-level matches labeled as Angel unless clearly a fund.
+            if (!/fund|capital|partners|venture/i.test(firmName)) ruleMeta.investorType = "Angel Investor";
+          }
 
           // Global-founder check: drop investors that clearly only back their
           // own region when the user asked for global-accepting investors only.
@@ -294,12 +326,13 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
 
           // Respect the investor types the user picked (only when they did not
           // pick every type — then we keep everything but label it properly).
-          if (
-            strictTypes &&
-            ruleMeta.classified &&
-            !selectedTypes.some((t) => t.toLowerCase() === ruleMeta.investorType.toLowerCase())
-          ) {
-            return;
+          if (strictTypes && ruleMeta.classified) {
+            const wanted = selectedTypes.map((t) => t.toLowerCase());
+            const got = (ruleMeta.investorType || "").toLowerCase();
+            const typeMatch = wanted.some((t) => got === t || got.includes(t) || t.includes(got) || (t.includes("angel") && got.includes("angel")) || (t.includes("micro") && got.includes("micro")));
+            if (!typeMatch && !(isAngelMode && /angel|individual|operator/i.test(got))) {
+              return;
+            }
           }
 
           const uniqueMembers = new Map<string, (typeof allMembers)[number]>();
@@ -314,6 +347,7 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
           if (uniqueMembers.size > 0) {
             for (const m of Array.from(uniqueMembers.values())) {
               if (cancelledSessions.has(sessionId) || state.leadsCount >= targetVolume) break;
+              if (isAngelMode && /capital|ventures|fund|partners|group|llc|ltd|inc\.|management/i.test(m.name) && !m.email) continue;
 
               const leadId = await insertLeadRecord(
                 {
@@ -356,8 +390,9 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
 
               if (!leadId) continue;
 
-              if (m.email) {
-                const knownEmail = m.email;
+              const memberEmail = m.email && (!isAngelMode || personalishMailbox(m.email)) ? m.email : null;
+              if (memberEmail) {
+                const knownEmail = memberEmail;
                 emailLimit(async () => {
                   const check = await verifyEmailAddress(knownEmail, { smtpCheck: verifySmtp });
                   await updateLeadEmail(leadId, sessionId, state, knownEmail, check.valid, "team_page", check.status);
@@ -394,15 +429,21 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
               }
             }
           } else {
-            const bestSiteEmail =
-              Array.from(siteEmails).find((e) => /^(pitch|deals|invest|founders|submit|hello|contact|info)@/i.test(e)) ||
-              Array.from(siteEmails)[0] ||
+            const allEmails = Array.from(siteEmails);
+            const personalEmail = allEmails.find((e) => personalishMailbox(e)) || null;
+            const roleEmail =
+              allEmails.find((e) => /^(pitch|deals|invest|founders|submit|partner)@/i.test(e)) ||
+              allEmails.find((e) => roleMailbox(e)) ||
+              allEmails[0] ||
               null;
+            const bestSiteEmail = (isAngelMode ? (personalEmail || null) : (personalEmail || roleEmail));
 
-            // Skip firms with neither an email nor a pitch form
+            // Skip firms with neither a usable email nor a pitch form
             if (!bestSiteEmail && !pitchInfo.hasPitchForm) return;
             // Skip marketing/CTA page titles masquerading as firm names
             if (looksLikeJunkPhrase(firmName)) return;
+            // Angel mode: avoid generic role-mailbox-only firm entries; we want personal contacts.
+            if (isAngelMode && !personalEmail && !pitchInfo.hasPitchForm) return;
 
             const leadId = await insertLeadRecord(
               {
