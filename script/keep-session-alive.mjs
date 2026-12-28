@@ -59,6 +59,25 @@ async function getSession() {
   return (await res.json()).session;
 }
 
+async function getSessionWebsites() {
+  const origins = new Set();
+  for (let page = 1; page <= 20; page++) {
+    try {
+      const res = await fetch(`${base}/api/sessions/${sessionId}/leads?page=${page}&limit=100`, { headers });
+      if (!res.ok) break;
+      const data = await res.json();
+      const rows = data.leads || [];
+      for (const row of rows) {
+        const w = (row.website || "").trim();
+        if (!w) continue;
+        try { origins.add(new URL(w.startsWith("http") ? w : `https://${w}`).origin); } catch {}
+      }
+      if (rows.length === 0 || page * 100 >= (data.total || 0)) break;
+    } catch { break; }
+  }
+  return Array.from(origins);
+}
+
 async function keepAlive() {
   for (let attempt = 0; attempt < 10_000; attempt++) {
     let s;
@@ -84,12 +103,13 @@ async function keepAlive() {
     }
     const niches = batches[batch % batches.length];
     batch++;
-    console.log(`[keeper] session stopped at ${s.leadsCount}/${target}; continuing with batch ${batch} (${niches.length} keywords)`);
+    const firmUrls = await getSessionWebsites();
+    console.log(`[keeper] session stopped at ${s.leadsCount}/${target}; continuing with batch ${batch} (${niches.length} keywords, ${firmUrls.length} known sites)`);
     try {
       const res = await fetch(`${base}/api/sessions/${sessionId}/continue`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ targetVolume: target, niches, investorTypes: TYPES, stages: STAGES, platforms: PLATFORMS }),
+        body: JSON.stringify({ targetVolume: target, niches, firmUrls, investorTypes: TYPES, stages: STAGES, platforms: PLATFORMS }),
       });
       const data = await res.json();
       if (!res.ok) {
