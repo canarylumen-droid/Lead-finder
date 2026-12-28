@@ -182,7 +182,31 @@ function useAnimNum(target: number, ms = 220): number {
 function Speedometer({ lpm, maxLpm }: { lpm: number; maxLpm: number }) {
   const [hover, setHover] = useState(false);
   const safeMax = Math.max(10, maxLpm);
-  const frac = Math.min(1, Math.max(0, lpm / safeMax));
+  const targetFrac = Math.min(1, Math.max(0, lpm / safeMax));
+
+  // Car-like motion: ease the needle/arc toward every new value instead of
+  // jumping. 300ms normal, 150ms while hovered for the fast response.
+  const [frac, setFrac] = useState(targetFrac);
+  const fracRef = useRef(targetFrac);
+  useEffect(() => {
+    const from = fracRef.current;
+    const to = targetFrac;
+    // Sub-second, per-frame easing: every arrival visibly sweeps the needle,
+    // even when the rate is only 1 lead/minute.
+    const duration = hover ? 90 : 180;
+    const start = performance.now();
+    let raf = 0;
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const next = from + (to - from) * eased;
+      fracRef.current = next;
+      setFrac(next);
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [targetFrac, hover]);
 
   const cx = 100, cy = 104, R = 78, needleLen = 63;
   const toXY = (svgDeg: number, r = R) => {
@@ -194,7 +218,10 @@ function Speedometer({ lpm, maxLpm }: { lpm: number; maxLpm: number }) {
   const [bx2, by2] = toXY(360);
   const currentDeg = 180 + frac * 180;
   const [ax2, ay2] = toXY(currentDeg);
-  const arcLargeFlag = frac > 0.5 ? 1 : 0;
+  // The dial sweep is at most 180°, so the SVG large-arc flag must stay 0.
+  // (Setting it to 1 past halfway drew the complementary arc, which made the
+  // yellow fill jump/shift upward instead of following the needle.)
+  const arcLargeFlag = 0;
   const needleAngle = frac * 180;
   const shown = frac * safeMax;
   const shownLabel = shown >= 100 ? Math.round(shown).toString() : shown.toFixed(1);
@@ -663,7 +690,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   useEffect(() => {
     const running = selectedSession?.status === "running" || activeSessions.length > 0 || pausedList.length > 0;
     if (!running) return;
-    const id = setInterval(() => setPollerNow(Date.now()), 1000);
+    const id = setInterval(() => setPollerNow(Date.now()), 200);
     return () => clearInterval(id);
   }, [activeSessions.length, pausedList.length, selectedSession?.status, selectedSession?.id]);
 
@@ -680,10 +707,9 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     fetchStats(gaugeSession?.id ?? null);
   }, [gaugeSession?.id, fetchStats]);
 
-  // Live arrival rate: count the lead deltas that actually arrived during the
-  // last 10 seconds. No overall-average blending — the needle moves with each
-  // lead, like a real speedometer.
-  const RATE_WINDOW_MS = 10_000;
+  // Live arrival rate: leads that arrived during the last 60 seconds. A single
+  // lead = 1 lead/min (not 6), so the dial moves for slow trickles too.
+  const RATE_WINDOW_MS = 60_000;
   const rateRef = useRef<{ sid: number | null; events: number[]; lastLeads: number }>({
     sid: null,
     events: [],
@@ -708,7 +734,8 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     }
     store.events = store.events.filter((t) => now - t <= RATE_WINDOW_MS);
     if (gaugeSession.status !== "running") { setLiveRate(0); return; }
-    setLiveRate(Math.round((store.events.length * 60_000) / RATE_WINDOW_MS));
+    // 60s window → the count IS leads/minute. No 6× bucket jumps.
+    setLiveRate(store.events.length);
   }, [gaugeSession?.id, gaugeSession?.status, gaugeSession?.leadsCount, pollerNow]);
 
   const lpm = gaugeSession?.status === "running" ? liveRate : 0;
