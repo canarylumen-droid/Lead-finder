@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useCallback, useRef, type CSSProperties } from "react";
+﻿import { useState, useEffect, useCallback, useRef } from "react";
 import type { User } from "../App";
 
 interface Session {
@@ -211,25 +211,21 @@ function Speedometer({ lpm, maxLpm }: { lpm: number; maxLpm: number }) {
     return { f, x1, y1, x2, y2, lx, ly, label: Math.round(f * safeMax), active: f <= frac + 0.001 };
   });
 
-  const needleTransition = hover
-    ? "transform 70ms linear"
-    : "transform 220ms cubic-bezier(0.22,0.9,0.24,1)";
-
   return (
     <div
-      className={`relative shrink-0 transition-transform duration-200 ${hover ? "scale-[1.04]" : ""}`}
+      className={`relative flex items-center justify-center w-[224px] h-[144px] sm:w-[248px] sm:h-[158px] transition-transform duration-200 ${hover ? "scale-[1.025]" : ""}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       title="Live leads per minute — hover for a faster needle"
     >
       {hover && (
-        <div className="absolute -top-1 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-[9px] font-semibold text-amber-300 tracking-wide z-10">
+        <div className="absolute top-0 right-0 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-[9px] font-semibold text-amber-300 tracking-wide z-10">
           FAST LIVE
         </div>
       )}
       <svg
-        viewBox="0 0 200 136"
-        className={`w-52 h-32 sm:w-56 sm:h-36 overflow-visible transition-[filter] duration-200 ${hover ? "drop-shadow-[0_0_16px_rgba(250,204,21,0.28)]" : ""}`}
+        viewBox="0 0 200 148"
+        className={`w-full h-full overflow-visible transition-[filter] duration-200 ${hover ? "drop-shadow-[0_0_16px_rgba(250,204,21,0.28)]" : ""}`}
         aria-label={`${lpm.toFixed(1)} leads per minute`}
       >
         <defs>
@@ -278,15 +274,11 @@ function Speedometer({ lpm, maxLpm }: { lpm: number; maxLpm: number }) {
           </text>
         ))}
 
-        {/* Needle + yellow glow */}
-        <g
-          style={{
-            transform: `rotate(${needleAngle.toFixed(2)}deg)`,
-            transformOrigin: `${cx}px ${cy}px`,
-            transformBox: "view-box",
-            transition: needleTransition,
-          } as CSSProperties}
-        >
+        {/* Needle + yellow glow.
+            Use the SVG transform attribute (not CSS transform-origin): it has
+            identical geometry in Chrome, Edge, Firefox and Safari and cannot
+            drift off the pivot as the rate changes. */}
+        <g transform={`rotate(${needleAngle.toFixed(2)} ${cx} ${cy})`}>
           <circle cx={cx} cy={cy} r="31" fill="url(#needleGlow)" opacity={frac > 0.02 ? 1 : 0} />
           <line
             x1={cx} y1={cy}
@@ -799,7 +791,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
             <div className="flex flex-col sm:flex-row sm:items-start gap-4">
 
               {/* Animated SVG speedometer */}
-              <div className="flex justify-center sm:justify-start shrink-0">
+              <div className="flex items-center justify-center shrink-0 sm:w-[248px]">
                 <Speedometer lpm={lpm} maxLpm={maxLpm} />
               </div>
 
