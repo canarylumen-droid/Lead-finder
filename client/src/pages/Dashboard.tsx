@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useCallback, useRef } from "react";
+﻿import { useState, useEffect, useCallback, useRef, type CSSProperties } from "react";
 import type { User } from "../App";
 
 interface Session {
@@ -177,12 +177,14 @@ function useAnimNum(target: number, ms = 220): number {
   return cur;
 }
 
-// -- SVG Speedometer (direct live needle: no easing, responds to every lead) --
+// -- SVG Speedometer: yellow car-dial with numbered scale, fast live needle
+//    motion and a faster response while hovered. --
 function Speedometer({ lpm, maxLpm }: { lpm: number; maxLpm: number }) {
-  const safeMax = Math.max(1, maxLpm);
+  const [hover, setHover] = useState(false);
+  const safeMax = Math.max(10, maxLpm);
   const frac = Math.min(1, Math.max(0, lpm / safeMax));
 
-  const cx = 100, cy = 108, R = 82, needleLen = 66;
+  const cx = 100, cy = 104, R = 78, needleLen = 63;
   const toXY = (svgDeg: number, r = R) => {
     const rad = (svgDeg * Math.PI) / 180;
     return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)] as [number, number];
@@ -193,85 +195,121 @@ function Speedometer({ lpm, maxLpm }: { lpm: number; maxLpm: number }) {
   const currentDeg = 180 + frac * 180;
   const [ax2, ay2] = toXY(currentDeg);
   const arcLargeFlag = frac > 0.5 ? 1 : 0;
-
-  // Needle is drawn pointing left (9 o'clock = 0 speed), then rotated
-  // clockwise around the dial pivot from 0° to 180° by frac.
   const needleAngle = frac * 180;
-
-  const color = frac < 0.35 ? "#22c55e" : frac < 0.65 ? "#eab308" : frac < 0.85 ? "#f97316" : "#ef4444";
   const shown = frac * safeMax;
   const shownLabel = shown >= 100 ? Math.round(shown).toString() : shown.toFixed(1);
 
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => {
+  // Always put readable numbers around the arc. 10/20/... stay low on the
+  // dial at first; the needle then visibly sweeps as the rate climbs.
+  const tickCount = 6;
+  const ticks = Array.from({ length: tickCount + 1 }, (_, i) => {
+    const f = i / tickCount;
     const d = 180 + f * 180;
-    const [x1, y1] = toXY(d, R - 9);
-    const [x2, y2] = toXY(d, R + 2);
+    const [x1, y1] = toXY(d, R - 8);
+    const [x2, y2] = toXY(d, R + 3);
     const [lx, ly] = toXY(d, R + 15);
-    return { x1, y1, x2, y2, lx, ly, major: f === 0 || f === 0.5 || f === 1, label: Math.round(f * safeMax) };
+    return { f, x1, y1, x2, y2, lx, ly, label: Math.round(f * safeMax), active: f <= frac + 0.001 };
   });
 
+  const needleTransition = hover
+    ? "transform 70ms linear"
+    : "transform 220ms cubic-bezier(0.22,0.9,0.24,1)";
+
   return (
-    <svg viewBox="0 0 200 132" className="w-44 h-28 shrink-0 overflow-visible" aria-label={`${lpm.toFixed(1)} leads per minute`}>
-      <defs>
-        <radialGradient id="needleGlow" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor={color} stopOpacity="0.55" />
-          <stop offset="100%" stopColor={color} stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id="dialFill" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#22c55e" />
-          <stop offset="55%" stopColor="#eab308" />
-          <stop offset="100%" stopColor="#ef4444" />
-        </linearGradient>
-      </defs>
-
-      {/* Background track */}
-      <path
-        d={`M ${bx1.toFixed(1)} ${by1.toFixed(1)} A ${R} ${R} 0 0 1 ${bx2.toFixed(1)} ${by2.toFixed(1)}`}
-        fill="none" stroke="#1f2937" strokeWidth="10" strokeLinecap="round"
-      />
-
-      {/* Colored speed fill arc */}
-      {frac > 0.005 && (
-        <path
-          d={`M ${bx1.toFixed(1)} ${by1.toFixed(1)} A ${R} ${R} 0 ${arcLargeFlag} 1 ${ax2.toFixed(1)} ${ay2.toFixed(1)}`}
-          fill="none" stroke={color} strokeWidth="10" strokeLinecap="round"
-        />
+    <div
+      className={`relative shrink-0 transition-transform duration-200 ${hover ? "scale-[1.04]" : ""}`}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      title="Live leads per minute — hover for a faster needle"
+    >
+      {hover && (
+        <div className="absolute -top-1 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-[9px] font-semibold text-amber-300 tracking-wide z-10">
+          FAST LIVE
+        </div>
       )}
+      <svg
+        viewBox="0 0 200 136"
+        className={`w-52 h-32 sm:w-56 sm:h-36 overflow-visible transition-[filter] duration-200 ${hover ? "drop-shadow-[0_0_16px_rgba(250,204,21,0.28)]" : ""}`}
+        aria-label={`${lpm.toFixed(1)} leads per minute`}
+      >
+        <defs>
+          <radialGradient id="needleGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#facc15" stopOpacity="0.65" />
+            <stop offset="100%" stopColor="#facc15" stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id="yellowArc" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#f59e0b" />
+            <stop offset="55%" stopColor="#facc15" />
+            <stop offset="100%" stopColor="#fde047" />
+          </linearGradient>
+        </defs>
 
-      {/* Tick marks */}
-      {ticks.map(({ x1, y1, x2, y2 }, i) => (
-        <line key={i} x1={x1.toFixed(1)} y1={y1.toFixed(1)} x2={x2.toFixed(1)} y2={y2.toFixed(1)}
-          stroke={i === 0 || i === 2 || i === 4 ? "#4b5563" : "#374151"} strokeWidth={i === 0 || i === 2 || i === 4 ? 2 : 1} />
-      ))}
-
-      {/* Dial scale labels (0, 50%, max) */}
-      {ticks.filter((t) => t.major).map((t, i) => (
-        <text key={i} x={t.lx.toFixed(1)} y={(t.ly + 3).toFixed(1)} fill="#6b7280" fontSize="7" textAnchor="middle">
-          {t.label}{i === 2 ? "+" : ""}
-        </text>
-      ))}
-
-      {/* Needle + glow (rotated around pivot) */}
-      <g transform={`rotate(${needleAngle.toFixed(2)} ${cx} ${cy})`}>
-        <circle cx={cx} cy={cy} r="30" fill="url(#needleGlow)" opacity={frac > 0.02 ? 1 : 0} />
-        <line
-          x1={cx} y1={cy}
-          x2={cx - needleLen} y2={cy}
-          stroke={frac > 0.02 ? "#f9fafb" : "#9ca3af"} strokeWidth="2.6" strokeLinecap="round"
+        {/* Dark track */}
+        <path
+          d={`M ${bx1.toFixed(1)} ${by1.toFixed(1)} A ${R} ${R} 0 0 1 ${bx2.toFixed(1)} ${by2.toFixed(1)}`}
+          fill="none" stroke="#27272a" strokeWidth="11" strokeLinecap="round"
         />
-        <circle cx={cx - needleLen} cy={cy} r="2.4" fill={frac > 0.02 ? color : "#6b7280"} />
-      </g>
 
-      {/* Center hub */}
-      <circle cx={cx} cy={cy} r="7" fill="#111827" stroke="#374151" strokeWidth="1.5" />
-      <circle cx={cx} cy={cy} r="3.2" fill={frac > 0.01 ? color : "#6b7280"} />
+        {/* Yellow live arc */}
+        {frac > 0.005 && (
+          <path
+            d={`M ${bx1.toFixed(1)} ${by1.toFixed(1)} A ${R} ${R} 0 ${arcLargeFlag} 1 ${ax2.toFixed(1)} ${ay2.toFixed(1)}`}
+            fill="none" stroke="url(#yellowArc)" strokeWidth="11" strokeLinecap="round"
+            style={{ filter: "drop-shadow(0 0 5px rgba(250,204,21,0.55))" }}
+          />
+        )}
 
-      {/* Digital readout */}
-      <text x={cx} y={cy + 30} fill="white" fontSize="14" fontWeight="bold" textAnchor="middle" className="tabular-nums">
-        {shownLabel}
-      </text>
-      <text x={cx} y={cy + 40} fill="#6b7280" fontSize="7" textAnchor="middle">leads / min live</text>
-    </svg>
+        {/* Numbered car-dial ticks */}
+        {ticks.map(({ x1, y1, x2, y2, active }, i) => (
+          <line
+            key={i} x1={x1.toFixed(1)} y1={y1.toFixed(1)} x2={x2.toFixed(1)} y2={y2.toFixed(1)}
+            stroke={active ? "#fbbf24" : "#52525b"}
+            strokeWidth={i % 2 === 0 ? 2 : 1.25}
+            strokeLinecap="round"
+          />
+        ))}
+        {ticks.map(({ lx, ly, label, active }, i) => (
+          <text
+            key={`label-${i}`} x={lx.toFixed(1)} y={(ly + 3).toFixed(1)}
+            fill={active ? "#fde68a" : "#71717a"} fontSize="6.5" fontWeight={active ? 700 : 500}
+            textAnchor="middle" className="tabular-nums"
+          >
+            {label}
+          </text>
+        ))}
+
+        {/* Needle + yellow glow */}
+        <g
+          style={{
+            transform: `rotate(${needleAngle.toFixed(2)}deg)`,
+            transformOrigin: `${cx}px ${cy}px`,
+            transformBox: "view-box",
+            transition: needleTransition,
+          } as CSSProperties}
+        >
+          <circle cx={cx} cy={cy} r="31" fill="url(#needleGlow)" opacity={frac > 0.02 ? 1 : 0} />
+          <line
+            x1={cx} y1={cy}
+            x2={cx - needleLen} y2={cy}
+            stroke={frac > 0.02 ? "#fef08a" : "#71717a"} strokeWidth="2.8" strokeLinecap="round"
+            style={frac > 0.02 ? { filter: "drop-shadow(0 0 4px rgba(250,204,21,0.7))" } : undefined}
+          />
+          <circle cx={cx - needleLen} cy={cy} r="2.6" fill={frac > 0.02 ? "#facc15" : "#52525b"} />
+        </g>
+
+        {/* Hub */}
+        <circle cx={cx} cy={cy} r="7" fill="#111827" stroke="#52525b" strokeWidth="1.5" />
+        <circle cx={cx} cy={cy} r="3.2" fill={frac > 0.01 ? "#facc15" : "#52525b"} />
+
+        {/* Digital readout + live label */}
+        <text x={cx} y={cy + 27} fill="#fde047" fontSize="16" fontWeight="800" textAnchor="middle" className="tabular-nums">
+          {shownLabel}
+        </text>
+        <text x={cx} y={cy + 37} fill="#a1a1aa" fontSize="6.5" textAnchor="middle" letterSpacing="0.6">
+          LEADS / MIN • LIVE
+        </text>
+      </svg>
+    </div>
   );
 }
 
@@ -681,23 +719,10 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     setLiveRate(Math.round((store.events.length * 60_000) / RATE_WINDOW_MS));
   }, [gaugeSession?.id, gaugeSession?.status, gaugeSession?.leadsCount, pollerNow]);
 
-  // Fixed-feel gauge: only grow the scale when a new peak arrives, and shrink
-  // it slowly once the rate really drops — so the needle keeps moving instead
-  // of being re-normalised on every tick.
-  const [gaugeMax, setGaugeMax] = useState(20);
-  useEffect(() => {
-    setGaugeMax(20);
-  }, [gaugeSession?.id]);
-  useEffect(() => {
-    setGaugeMax((prev) => {
-      if (liveRate > prev) return Math.max(20, Math.ceil(liveRate / 10) * 10);
-      if (prev > 20 && liveRate < prev * 0.2) return Math.max(20, Math.ceil((liveRate * 1.5) / 10) * 10);
-      return prev;
-    });
-  }, [liveRate]);
-
   const lpm = gaugeSession?.status === "running" ? liveRate : 0;
-  const maxLpm = gaugeMax;
+  // Stable tiers keep the numbered dial readable while still leaving room for
+  // bursts: 0–60 is the normal scale, then 120/180/… for fast run rates.
+  const maxLpm = lpm <= 60 ? 60 : lpm <= 120 ? 120 : lpm <= 180 ? 180 : Math.ceil(lpm / 60) * 60;
   const progressPct = gaugeSession
     ? Math.min(100, Math.round((gaugeSession.leadsCount / Math.max(1, gaugeSession.targetVolume)) * 100))
     : 0;
