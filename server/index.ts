@@ -11,6 +11,26 @@ import { settingsRouter } from "./settings-routes.js";
 import { setupWebSocketServer } from "./websocket.js";
 import { startRelayServer } from "./smtp-relay/index.js";
 
+// A malformed remote HTTP response can make undici's parser throw an internal
+// AssertionError on the socket thread. That used to kill the whole scraper.
+// Keep the process alive for that known transport bug; log everything else.
+process.on("uncaughtException", (err: any) => {
+  const stack = String(err?.stack || err || "");
+  if (err?.name === "AssertionError" && /undici|Parser\.finish|httpSocketEnd/i.test(stack)) {
+    console.error("[server] ignored undici parser assertion:", String(err?.message || err).split("\n")[0]);
+    return;
+  }
+  console.error("[server] uncaughtException:", err);
+});
+process.on("unhandledRejection", (err: any) => {
+  const stack = String(err?.stack || err || "");
+  if (/undici|Parser\.finish|httpSocketEnd/i.test(stack)) {
+    console.error("[server] ignored undici rejection:", String(err?.message || err).split("\n")[0]);
+    return;
+  }
+  console.error("[server] unhandledRejection:", err);
+});
+
 const app = express();
 const httpServer = createServer(app);
 
