@@ -140,6 +140,7 @@ router.post("/api/sessions", async (req: Request, res: Response) => {
     maxReviews, targetVolume, includePhone,
     nfxListSlugs, firmUrls, stages, roles, investorTypes, includeEmailPatterns,
     onlyWithPitchForm, onlyGlobalFounders, verifySmtp, aiEnrich, platforms,
+    seedLeads,
   } = parsed.data;
 
   const effectiveNiches =
@@ -180,6 +181,63 @@ router.post("/api/sessions", async (req: Request, res: Response) => {
     configJson: JSON.stringify(extraConfig),
   });
 
+  // Optional preload: write recovered/existing CSV rows into the new session
+  // before the crawler starts, so the session opens with those leads and the
+  // target counter starts from the real total instead of zero.
+  let initialLeadsCount = 0;
+  let initialEmailCount = 0;
+  if (seedLeads && seedLeads.length > 0) {
+    const seenSeed = new Set<string>();
+    const rows = seedLeads
+      .filter((s) => s && typeof s.name === "string" && s.name.trim())
+      .map((s) => {
+        const name = s.name.trim().slice(0, 200);
+        const city = (s.city || "Global").slice(0, 120);
+        const key = `${name.toLowerCase()}|${city.toLowerCase()}`;
+        if (seenSeed.has(key)) return null;
+        seenSeed.add(key);
+        const email = (s.email || "").trim().toLowerCase() || null;
+        return {
+          sessionId: session.id,
+          userId,
+          sourceType: sourceType === "all" ? "web_investors" : sourceType,
+          niche: "Preloaded leads",
+          city,
+          country: (s.country || "Global").slice(0, 120),
+          name,
+          phone: s.phone || null,
+          website: s.website || null,
+          email,
+          emailVerified: email ? 1 : 0,
+          emailSource: s.emailSource || "preloaded_csv",
+          emailStatus: s.emailStatus || (email ? "preloaded" : null),
+          firmName: s.firmName || null,
+          roleTitle: s.roleTitle || null,
+          investorType: s.investorType || null,
+          stages: s.stages || null,
+          sectors: s.sectors || null,
+          checkSize: s.checkSize || null,
+          linkedinUrl: s.linkedinUrl || null,
+          twitterUrl: s.twitterUrl || null,
+          bio: s.bio ? `[CSV preload] ${s.bio}` : "[CSV preload]",
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+    const inserted: Array<{ email: string | null }> = [];
+    for (let i = 0; i < rows.length; i += 50) {
+      const out = await db.insert(leads).values(rows.slice(i, i + 50)).onConflictDoNothing().returning({ email: leads.email });
+      inserted.push(...out);
+    }
+    initialLeadsCount = inserted.length;
+    initialEmailCount = inserted.filter((r) => Boolean(r.email)).length;
+    if (initialLeadsCount > 0) {
+      await db.update(scrapeSessions)
+        .set({ leadsCount: initialLeadsCount, emailCount: initialEmailCount })
+        .where(eq(scrapeSessions.id, session.id));
+      console.log(`[api] session=${session.id} preloaded ${initialLeadsCount} leads (${initialEmailCount} emails)`);
+    }
+  }
+
   dispatchScrapeSession({
     sessionId: session.id,
     userId,
@@ -203,6 +261,8 @@ router.post("/api/sessions", async (req: Request, res: Response) => {
     verifySmtp,
     aiEnrich,
     platforms: storedPlatforms,
+    initialLeadsCount,
+    initialEmailCount,
   }).catch((err) => console.error(`[scraper] session ${session.id} failed:`, err.message));
 
   res.status(201).json({ session: formatSession(session) });

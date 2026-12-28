@@ -46,11 +46,18 @@ export interface AllSourcesConfig {
   verifySmtp?: boolean;
   aiEnrich?: boolean;
   platforms?: string[];
+  /** Rows already inserted into the session before this run (preloaded CSV). */
+  initialLeadsCount?: number;
+  initialEmailCount?: number;
 }
 
 export async function runAllSourcesScrape(config: AllSourcesConfig): Promise<void> {
   const { sessionId, userId, targetVolume } = config;
-  const state: SessionState = { leadsCount: 0, emailCount: 0, startTime: Date.now() };
+  const state: SessionState = {
+    leadsCount: config.initialLeadsCount ?? 0,
+    emailCount: config.initialEmailCount ?? 0,
+    startTime: Date.now(),
+  };
   const globalSeen = await loadGlobalSeen(userId);
 
   const niches = config.niches ?? [];

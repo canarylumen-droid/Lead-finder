@@ -27,3 +27,5 @@ ALL_LEADS_recovered_*.csv
 LeadFinder_RECOVERY_SUMMARY.json
 leads_db_dump_*.json
 recovered_pasted_leads.json
+
+seed_new_session.json

@@ -211,6 +211,27 @@ export const launchSessionSchema = z.object({
   verifySmtp: z.boolean().default(true),
   aiEnrich: z.boolean().default(false),
   platforms: z.array(z.enum(["web", "linkedin", "twitter", "google_maps"])).optional().default([]),
+  /** Optional pre-existing leads to load into the new session before crawling.
+   *  They count toward targetVolume and are visible immediately in the UI. */
+  seedLeads: z.array(z.object({
+    name: z.string().min(1),
+    firmName: z.string().optional().nullable(),
+    email: z.string().optional().nullable(),
+    website: z.string().optional().nullable(),
+    investorType: z.string().optional().nullable(),
+    roleTitle: z.string().optional().nullable(),
+    linkedinUrl: z.string().optional().nullable(),
+    twitterUrl: z.string().optional().nullable(),
+    sectors: z.string().optional().nullable(),
+    stages: z.string().optional().nullable(),
+    checkSize: z.string().optional().nullable(),
+    bio: z.string().optional().nullable(),
+    phone: z.string().optional().nullable(),
+    city: z.string().optional().nullable(),
+    country: z.string().optional().nullable(),
+    emailStatus: z.string().optional().nullable(),
+    emailSource: z.string().optional().nullable(),
+  }).passthrough()).max(2000).optional(),
 }).superRefine((val, ctx) => {
   if (val.sourceType === "google_maps") {
     if (val.niches.length === 0) {

@@ -30,6 +30,8 @@ export interface WebInvestorConfig {
   sharedGlobalSeen?: Set<string>;
   /** Sites already claimed by another crawler in the same all-sources run. */
   sharedClaimedOrigins?: Set<string>;
+  initialLeadsCount?: number;
+  initialEmailCount?: number;
   /** false = don't mark the session finished (another source still runs). */
   finalize?: boolean;
 }
@@ -59,6 +61,8 @@ export async function runWebInvestorScrape(config: WebInvestorConfig): Promise<v
     sharedState: config.sharedState,
     sharedGlobalSeen: config.sharedGlobalSeen,
     sharedClaimedOrigins: config.sharedClaimedOrigins,
+    initialLeadsCount: config.initialLeadsCount,
+    initialEmailCount: config.initialEmailCount,
     finalize: config.finalize,
   });
 }

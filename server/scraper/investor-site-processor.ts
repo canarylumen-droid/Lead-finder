@@ -77,6 +77,8 @@ export interface InvestorEngineConfig {
   sharedState?: SessionState;
   sharedGlobalSeen?: Set<string>;
   sharedClaimedOrigins?: Set<string>;
+  initialLeadsCount?: number;
+  initialEmailCount?: number;
   finalize?: boolean;
 }
 
@@ -483,7 +485,11 @@ export async function runInvestorSiteEngine(config: InvestorEngineConfig): Promi
   const investorTypes = config.investorTypes ?? [];
   const firmUrls = config.firmUrls ?? [];
 
-  const state: SessionState = config.sharedState ?? { leadsCount: 0, emailCount: 0, startTime: Date.now() };
+  const state: SessionState = config.sharedState ?? {
+    leadsCount: config.initialLeadsCount ?? 0,
+    emailCount: config.initialEmailCount ?? 0,
+    startTime: Date.now(),
+  };
   const globalSeen = config.sharedGlobalSeen ?? await loadGlobalSeen(userId);
   const shouldFinalize = config.finalize !== false;
   const claimedOrigins = config.sharedClaimedOrigins ?? new Set<string>();

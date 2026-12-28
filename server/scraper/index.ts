@@ -34,6 +34,9 @@ export interface UnifiedScrapeConfig {
   verifySmtp?: boolean;
   aiEnrich?: boolean;
   platforms?: string[];
+  /** Leads already inserted into this session before dispatch (seed/preload). */
+  initialLeadsCount?: number;
+  initialEmailCount?: number;
 }
 
 function primaryPlatformFor(sourceType: SourceType): string {
@@ -94,6 +97,8 @@ export async function dispatchScrapeSession(config: UnifiedScrapeConfig): Promis
       verifySmtp: config.verifySmtp,
       aiEnrich: config.aiEnrich,
       platforms,
+      initialLeadsCount: config.initialLeadsCount,
+      initialEmailCount: config.initialEmailCount,
     });
   }
 
