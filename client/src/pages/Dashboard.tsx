@@ -335,7 +335,6 @@ function Speedometer({ lpm, maxLpm }: { lpm: number; maxLpm: number }) {
 export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const [sessions, setSessions]           = useState<Session[]>([]);
   const [loading, setLoading]             = useState(true);
-  const [pollerNow, setPollerNow]         = useState(Date.now());
   const [sessionsPanelOpen, setSessionsPanelOpen] = useState(true);
   const [selectedId, setSelectedId]       = useState<number | null>(null);
   const [leads, setLeads]                 = useState<Lead[]>([]);
@@ -462,15 +461,9 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     }
   }, [sessions, selectedId, fetchLeads, fetchStats]);
 
-  // Poll while any session is active
-  useEffect(() => {
-    if (!sessions.some((s) => s.status === "running" || s.status === "paused")) return;
-    const t = setInterval(() => {
-      fetchSessions();
-      fetchStats(gaugeIdRef.current);
-    }, 4000);
-    return () => clearInterval(t);
-  }, [sessions, fetchSessions, fetchStats]);
+  // Pure live updates: no polling. Sessions, lead counts, status changes and
+  // reconnects arrive over the WebSocket; HTTP is only used for the initial
+  // page load, user actions, and the selected lead-table page.
 
   // WebSocket - stable connection with auto-reconnect and live updates.
   // Depends only on user.id so selecting a session or paging never drops it.
@@ -487,6 +480,9 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
       wsRef.current = ws;
       ws.onopen = () => {
         try { ws?.send(JSON.stringify({ type: "subscribe", sessionId: selectedIdRef.current ?? 0 })); } catch {}
+        // One resync on connect/reconnect; not a polling loop.
+        void fetchSessionsRef.current();
+        void fetchStatsRef.current(gaugeIdRef.current);
       };
       ws.onmessage = (evt) => {
         try {
@@ -686,14 +682,6 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const displayLeads    = isSearchMode ? searchResults : leads;
   const selectedSession = sessions.find((s) => s.id === selectedId);
 
-  // Live tick for the speedometer (1s cadence while anything is active)
-  useEffect(() => {
-    const running = selectedSession?.status === "running" || activeSessions.length > 0 || pausedList.length > 0;
-    if (!running) return;
-    const id = setInterval(() => setPollerNow(Date.now()), 200);
-    return () => clearInterval(id);
-  }, [activeSessions.length, pausedList.length, selectedSession?.status, selectedSession?.id]);
-
   // Gauge session: selected if active, otherwise first running/paused, otherwise
   // the selected session (even completed/failed) so stats stay consistent.
   const gaugeSession = (selectedSession?.status === "running" || selectedSession?.status === "paused")
@@ -716,6 +704,8 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     lastLeads: 0,
   });
   const [liveRate, setLiveRate] = useState(0);
+
+  // Arrival timestamps come from WebSocket-driven leadsCount changes.
   useEffect(() => {
     if (!gaugeSession) { setLiveRate(0); return; }
     const now = Date.now();
@@ -734,9 +724,28 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     }
     store.events = store.events.filter((t) => now - t <= RATE_WINDOW_MS);
     if (gaugeSession.status !== "running") { setLiveRate(0); return; }
-    // 60s window → the count IS leads/minute. No 6× bucket jumps.
     setLiveRate(store.events.length);
-  }, [gaugeSession?.id, gaugeSession?.status, gaugeSession?.leadsCount, pollerNow]);
+  }, [gaugeSession?.id, gaugeSession?.status, gaugeSession?.leadsCount]);
+
+  // Millisecond-resolution expiry without polling: RAF removes events as they
+  // age out of the 60s window. State changes only when the rate actually
+  // changes; the needle itself eases every frame inside <Speedometer>.
+  useEffect(() => {
+    if (!gaugeSession || gaugeSession.status !== "running") return;
+    let raf = 0;
+    const tick = () => {
+      const now = Date.now();
+      const store = rateRef.current;
+      if (store.sid === gaugeSession.id) {
+        const before = store.events.length;
+        store.events = store.events.filter((t) => now - t <= RATE_WINDOW_MS);
+        if (store.events.length !== before) setLiveRate(store.events.length);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [gaugeSession?.id, gaugeSession?.status]);
 
   const lpm = gaugeSession?.status === "running" ? liveRate : 0;
   // Stable tiers keep the numbered dial readable while still leaving room for
