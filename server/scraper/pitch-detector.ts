@@ -113,6 +113,7 @@ export function inspectHtmlForPitchForm(
 export async function detectPitchFormForSite(
   origin: string,
   alreadyFetchedPages?: Array<{ url: string; html: string | null }>,
+  opts: { probeMissing?: boolean } = {},
 ): Promise<PitchFormResult> {
   const bestCandidates: Array<{ score: number; url: string; kind: string }> = [];
   const fetchedSet = new Set<string>();
@@ -126,9 +127,11 @@ export async function detectPitchFormForSite(
     }
   }
 
-  // If no strong pitch form (>=95) found yet, probe dedicated pitch/apply paths
+  // If no strong pitch form (>=95) found yet, probe dedicated pitch/apply paths.
+  // Callers that do not require pitch-form filtering can skip these extra
+  // network probes and rely on the pages already fetched from the homepage.
   const hasStrong = bestCandidates.some((c) => c.score >= 95);
-  if (!hasStrong) {
+  if (!hasStrong && opts.probeMissing !== false) {
     const missingPaths = PITCH_PATH_CANDIDATES
       .map((p) => `${origin}${p}`)
       .filter((u) => !fetchedSet.has(u.replace(/\/$/, "")));

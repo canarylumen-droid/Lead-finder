@@ -5,6 +5,8 @@ import {
 } from "./storage.js";
 import { launchSessionSchema, type SourceType } from "../shared/schema.js";
 import { dispatchScrapeSession, cancelledSessions, pausedSessions, clearInMemoryLeadState } from "./scraper/index.js";
+import { effectivePlatforms } from "./scraper/platforms.js";
+import { scraperEvents } from "./events.js";
 import { fetchNfxInvestorLists } from "./scraper/nfx-signal-scraper.js";
 import { isAiConfiguredAsync } from "./scraper/ai-enricher.js";
 import { verifyEmailAddress, findEmailForBusinessDetailed, hasMXRecord, scoreEmail, classifyEmailType, emailTypeRank, isRelatedDomain, nameFromEmail, firstFromEmail } from "./scraper/email-finder.js";
@@ -15,6 +17,8 @@ import { leads, scrapeSessions } from "../shared/schema.js";
 import { eq, and, desc, or, ilike, sql, isNotNull, isNull, ne, gt, asc, inArray } from "drizzle-orm";
 import { z } from "zod";
 import os from "os";
+import fs from "node:fs";
+import path from "node:path";
 
 export const router = Router();
 
@@ -135,7 +139,7 @@ router.post("/api/sessions", async (req: Request, res: Response) => {
     sourceType, niches, businessNiches, cities, countries, cityCountryMap,
     maxReviews, targetVolume, includePhone,
     nfxListSlugs, firmUrls, stages, roles, investorTypes, includeEmailPatterns,
-    onlyWithPitchForm, onlyGlobalFounders, verifySmtp, aiEnrich,
+    onlyWithPitchForm, onlyGlobalFounders, verifySmtp, aiEnrich, platforms,
   } = parsed.data;
 
   const effectiveNiches =
@@ -155,9 +159,13 @@ router.post("/api/sessions", async (req: Request, res: Response) => {
 
   const effectiveCities = cities.length > 0 ? cities : ["Global"];
   const effectiveCountries = countries.length > 0 ? countries : ["Global"];
+  // Persist the actually-effective platforms (primary platform always
+  // included, defaults resolved) so session config + UI match the real run.
+  const storedPlatforms = effectivePlatforms(sourceType, platforms);
   const extraConfig = {
     nfxListSlugs, firmUrls, stages, roles, investorTypes, businessNiches,
-    includeEmailPatterns, onlyWithPitchForm, onlyGlobalFounders, verifySmtp, aiEnrich, cityCountryMap,
+    includeEmailPatterns, onlyWithPitchForm, onlyGlobalFounders, verifySmtp, aiEnrich,
+    platforms: storedPlatforms, cityCountryMap,
   };
 
   const session = await createSession({
@@ -194,6 +202,7 @@ router.post("/api/sessions", async (req: Request, res: Response) => {
     onlyGlobalFounders,
     verifySmtp,
     aiEnrich,
+    platforms: storedPlatforms,
   }).catch((err) => console.error(`[scraper] session ${session.id} failed:`, err.message));
 
   res.status(201).json({ session: formatSession(session) });
@@ -231,6 +240,8 @@ router.post("/api/sessions/:id/abort", async (req: Request, res: Response) => {
     .set({ status: "failed", errorMessage: "Aborted by user", completedAt: new Date() })
     .where(eq(scrapeSessions.id, sessionId));
 
+  emitRouteSessionUpdate({ ...session, status: "failed", completedAt: new Date() }, "failed");
+
   res.json({ ok: true, message: "Session aborting…" });
 });
 
@@ -250,6 +261,8 @@ router.post("/api/sessions/:id/pause", async (req: Request, res: Response) => {
     .set({ status: "paused" })
     .where(eq(scrapeSessions.id, sessionId));
 
+  emitRouteSessionUpdate({ ...session, status: "paused" }, "paused");
+
   res.json({ ok: true, message: "Session paused" });
 });
 
@@ -268,6 +281,8 @@ router.post("/api/sessions/:id/resume", async (req: Request, res: Response) => {
     .set({ status: "running" })
     .where(eq(scrapeSessions.id, sessionId));
 
+  emitRouteSessionUpdate({ ...session, status: "running" }, "running");
+
   res.json({ ok: true, message: "Session resumed" });
 });
 
@@ -285,6 +300,11 @@ router.post("/api/sessions/:id/restart", async (req: Request, res: Response) => 
   const countries     = Array.isArray(countriesRaw) ? countriesRaw : [old.country];
   const extra         = tryParse(old.configJson ?? "{}", {}) as Record<string, any>;
   const sourceType    = (old.sourceType || "google_maps") as SourceType;
+  const effective     = effectivePlatforms(
+    sourceType,
+    Array.isArray(extra.platforms) ? extra.platforms : [],
+  );
+  const newExtra      = { ...extra, platforms: effective };
 
   // Build cityCountryMap from session countries/cities (best-effort)
   const cityCountryMap: Record<string, string> = extra.cityCountryMap ?? {};
@@ -301,7 +321,7 @@ router.post("/api/sessions/:id/restart", async (req: Request, res: Response) => 
     maxReviews:   old.maxReviews,
     targetVolume: old.targetVolume,
     includePhone: old.includePhone,
-    configJson:   old.configJson,
+    configJson:   JSON.stringify(newExtra),
   });
 
   const cleanCities = cities.filter((c) => c !== "Global");
@@ -327,6 +347,7 @@ router.post("/api/sessions/:id/restart", async (req: Request, res: Response) => 
     onlyGlobalFounders:   Boolean(extra.onlyGlobalFounders),
     verifySmtp:           extra.verifySmtp !== false,
     aiEnrich:             Boolean(extra.aiEnrich),
+    platforms:            effective,
   }).catch((err) => console.error(`[scraper] restart session ${newSession.id} failed:`, err.message));
 
   res.status(201).json({ session: formatSession(newSession) });
@@ -1081,6 +1102,10 @@ router.get("/api/stats", async (req: Request, res: Response) => {
   const userId = requireUser(req, res);
   if (!userId) return;
 
+  const sidRaw = Number(req.query.sessionId);
+  const sid = Number.isFinite(sidRaw) && sidRaw > 0 ? Math.floor(sidRaw) : null;
+  const baseFilter = sid ? and(eq(leads.userId, userId), eq(leads.sessionId, sid)) : eq(leads.userId, userId);
+
   const [row] = await db
     .select({
       totalLeads:     sql<number>`cast(count(*) as int)`,
@@ -1101,7 +1126,7 @@ router.get("/api/stats", async (req: Request, res: Response) => {
       missingAge:     sql<number>`cast(coalesce(sum(case when ${leads.businessStarted} is null then 1 else 0 end), 0) as int)`,
     })
     .from(leads)
-    .where(eq(leads.userId, userId));
+    .where(baseFilter);
 
   res.json(row ?? {
     totalLeads: 0, totalEmails: 0, genericInboxes: 0, totalPhones: 0, verifiedEmails: 0,
@@ -1199,6 +1224,25 @@ router.delete("/api/leads", async (req: Request, res: Response) => {
   if (!userId) return;
 
   try {
+    // Never lose removed rows again: archive a full JSON copy before the
+    // destructive delete. This is cheap and makes "restore my leads" possible.
+    const [leadRowsToArchive, sessionRowsToArchive] = await Promise.all([
+      db.select().from(leads).where(eq(leads.userId, userId)),
+      req.query.keepSessions !== "true"
+        ? db.select().from(scrapeSessions).where(eq(scrapeSessions.userId, userId))
+        : Promise.resolve([]),
+    ]);
+    if (leadRowsToArchive.length > 0 || sessionRowsToArchive.length > 0) {
+      const backupDir = path.resolve(process.cwd(), "backups");
+      await fs.promises.mkdir(backupDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      await fs.promises.writeFile(
+        path.join(backupDir, `before-delete-user-${userId}-${stamp}.json`),
+        JSON.stringify({ userId, archivedAt: new Date().toISOString(), leads: leadRowsToArchive, sessions: sessionRowsToArchive }, null, 2),
+        "utf8",
+      );
+    }
+
     // Leads reference sessions (FK, no cascade) → delete leads first.
     const deletedLeads = await db
       .delete(leads)
@@ -1291,16 +1335,49 @@ function buildCSV(rows: LeadRow[]): string {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function csv(v: string): string { return `"${String(v ?? "").replace(/"/g, '""')}"`; }
 
+function emitRouteSessionUpdate(
+  s: typeof import("../shared/schema.js").scrapeSessions.$inferSelect,
+  status: "running" | "completed" | "failed" | "paused",
+): void {
+  const startMs = s.startedAt ? new Date(s.startedAt).getTime() : Date.now();
+  const endMs = s.completedAt ? new Date(s.completedAt).getTime() : Date.now();
+  const elapsedMin = Math.max(0, (endMs - startMs) / 60_000);
+  const leadsPerMinute =
+    elapsedMin > 0.05 ? Math.round((s.leadsCount / elapsedMin) * 10) / 10 : 0;
+  scraperEvents.emit("session_update", {
+    sessionId: s.id,
+    leadsCount: s.leadsCount,
+    emailCount: s.emailCount,
+    status,
+    leadsPerMinute,
+    startTime: startMs,
+  });
+}
+
 function formatSession(s: typeof import("../shared/schema.js").scrapeSessions.$inferSelect) {
   const countries = tryParse<string[] | null>(s.country, null);
+  const config = s.configJson ? tryParse<Record<string, any>>(s.configJson, {}) : {};
+  const sourceType = (s.sourceType ?? "google_maps") as SourceType;
+  const platforms = effectivePlatforms(
+    sourceType,
+    Array.isArray(config.platforms) ? config.platforms : [],
+  );
+  const startMs = s.startedAt ? new Date(s.startedAt).getTime() : Date.now();
+  const endMs = s.completedAt ? new Date(s.completedAt).getTime() : Date.now();
+  const elapsedMin = Math.max(0, (endMs - startMs) / 60_000);
+  const leadsPerMinute =
+    elapsedMin > 0.05 ? Math.round((s.leadsCount / elapsedMin) * 10) / 10 : 0;
   return {
     ...s,
-    sourceType: s.sourceType ?? "google_maps",
+    sourceType,
     niches:     tryParse<string[]>(s.niches, []),
     cities:     tryParse<string[]>(s.cities, []),
     countries:  Array.isArray(countries) ? countries : [s.country],
     country:    Array.isArray(countries) ? countries.join(", ") : s.country,
-    config:     s.configJson ? tryParse<Record<string, unknown>>(s.configJson, {}) : {},
+    config,
+    platforms,
+    startTime:  startMs,
+    leadsPerMinute,
   };
 }
 

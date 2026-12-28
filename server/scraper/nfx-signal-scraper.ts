@@ -12,7 +12,7 @@ import {
   withTimeout,
   type SessionState,
 } from "./shared-session.js";
-import { findEmailForPerson, isFirmWebsite, hasMXRecord } from "./email-finder.js";
+import { findEmailForPerson, isFirmWebsite, hasMXRecord, emailMatchesPersonName } from "./email-finder.js";
 import { detectPitchFormForSite, type PitchFormResult } from "./pitch-detector.js";
 import { classifyInvestorType, extractCheckSizeFromText, extractGeoFocusFromText } from "./investor-classifier.js";
 import { enrichLeadWithAI } from "./ai-enricher.js";
@@ -54,6 +54,15 @@ const HEADERS = {
 
 let _cachedLists: { lists: NfxListSummary[]; fetchedAt: number } | null = null;
 
+// NFX Signal rate-limits bursts with HTTP 429 — back off for a while instead
+// of hammering it from every parallel profile/list request.
+let nfxBlockedUntil = 0;
+const NFX_COOLDOWN_MS = 10 * 60_000;
+const nfxIsBlocked = () => Date.now() < nfxBlockedUntil;
+const noteNfxBlocked = () => {
+  nfxBlockedUntil = Date.now() + NFX_COOLDOWN_MS;
+};
+
 function titleFromSlug(slug: string): string {
   return slug
     .replace(/^top-/, "")
@@ -67,12 +76,17 @@ export async function fetchNfxInvestorLists(): Promise<NfxListSummary[]> {
   if (_cachedLists && Date.now() - _cachedLists.fetchedAt < 3_600_000) {
     return _cachedLists.lists;
   }
+  if (nfxIsBlocked()) return _cachedLists?.lists ?? [];
 
   try {
     const res = await fetch("https://signal.nfx.com/investor-lists", {
       headers: HEADERS,
       signal: AbortSignal.timeout(15_000),
     });
+    if (res.status === 429) {
+      noteNfxBlocked();
+      return _cachedLists?.lists ?? [];
+    }
     if (!res.ok) return _cachedLists?.lists ?? [];
     const html = await res.text();
     const $ = cheerio.load(html);
@@ -200,11 +214,16 @@ interface ParsedInvestorProfile {
 }
 
 async function fetchInvestorProfile(slug: string): Promise<ParsedInvestorProfile | null> {
+  if (nfxIsBlocked()) return null;
   try {
     const res = await fetch(`https://signal.nfx.com/investors/${encodeURIComponent(slug)}`, {
       headers: HEADERS,
       signal: AbortSignal.timeout(12_000),
     });
+    if (res.status === 429) {
+      noteNfxBlocked();
+      return null;
+    }
     if (!res.ok) return null;
     const html = await res.text();
     const state = parseApolloState(html);
@@ -283,7 +302,7 @@ async function fetchInvestorProfile(slug: string): Promise<ParsedInvestorProfile
       sectors: sectorSet.size > 0 ? Array.from(sectorSet).slice(0, 6).join(", ") : null,
       city,
       country,
-      website: firmUrl ?? `https://signal.nfx.com/investors/${slug}`,
+      website: firmUrl,
       linkedinUrl: person.linkedin_url ?? null,
       twitterUrl: person.twitter_url ?? null,
       crunchbaseUrl: person.crunchbase_url ?? null,
@@ -297,11 +316,16 @@ async function fetchInvestorProfile(slug: string): Promise<ParsedInvestorProfile
 }
 
 async function fetchListInvestorSlugs(listSlug: string): Promise<string[]> {
+  if (nfxIsBlocked()) return [];
   try {
     const res = await fetch(`https://signal.nfx.com/investor-lists/${encodeURIComponent(listSlug)}`, {
       headers: HEADERS,
       signal: AbortSignal.timeout(15_000),
     });
+    if (res.status === 429) {
+      noteNfxBlocked();
+      return [];
+    }
     if (!res.ok) return [];
     const html = await res.text();
     const state = parseApolloState(html);
@@ -412,7 +436,7 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
   const firmDomainCache = new Map<string, string | null>();
   const pitchCache = new Map<string, PitchFormResult>();
   const selectedTypes = (config.investorTypes ?? []).filter(Boolean);
-  const isAngelMode = selectedTypes.some((t) => /angel/i.test(t));
+  const isAngelMode = selectedTypes.length > 0 && selectedTypes.every((t) => /angel/i.test(t));
   const roleMailbox = (e: string) => /^(info|contact|hello|support|sales|admin|office|team|enquiries|inquiries|press|media|jobs|careers|ir|investorrelations|deals|pitch)@/i.test(e);
 
   try {
@@ -423,18 +447,17 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
       `[nfx] session=${sessionId} | matchedLists=${matchedListSlugs.length} | target=${targetVolume}`,
     );
 
-    const listLimit = pLimit(8);
-    const profileLimit = pLimit(16);
-    const emailLimit = pLimit(60);
+    const listLimit = pLimit(4);
+    const profileLimit = pLimit(4);
 
     const candidateSlugs = new Set<string>();
     const processedSlugs = new Set<string>();
 
     // Step 1: Collect investor slugs from matching NFX lists
     await Promise.all(
-      matchedListSlugs.slice(0, 60).map((listSlug) =>
+      matchedListSlugs.slice(0, 16).map((listSlug) =>
         listLimit(async () => {
-          if (cancelledSessions.has(sessionId)) return;
+          if (cancelledSessions.has(sessionId) || nfxIsBlocked()) return;
           if (candidateSlugs.size >= targetVolume * 2) return;
           const slugs = await fetchListInvestorSlugs(listSlug);
           slugs.forEach((s) => candidateSlugs.add(s));
@@ -447,6 +470,7 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
 
     const processSlug = async (slug: string) => {
       if (cancelledSessions.has(sessionId) || state.leadsCount >= targetVolume) return;
+      if (nfxIsBlocked()) return;
       if (await waitIfPaused(sessionId, state)) return;
       if (processedSlugs.has(slug)) return;
       processedSlugs.add(slug);
@@ -475,21 +499,6 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
         firmSite = await resolveFirmDomainFromName(profile.firmName, firmDomainCache);
       }
 
-      let pitchInfo: PitchFormResult = { hasPitchForm: false, pitchFormUrl: null, formKind: null };
-      if (firmSite) {
-        const origin = new URL(firmSite.startsWith("http") ? firmSite : `https://${firmSite}`).origin;
-        if (pitchCache.has(origin)) {
-          pitchInfo = pitchCache.get(origin)!;
-        } else {
-          pitchInfo = await withTimeout(detectPitchFormForSite(origin), 10_000, pitchInfo);
-          pitchCache.set(origin, pitchInfo);
-        }
-      }
-
-      if (onlyWithPitchForm && !pitchInfo.hasPitchForm) {
-        return;
-      }
-
       // Global-founder check (NFX bios rarely state geo policy — most stay "unknown")
       const geoFocus = extractGeoFocusFromText(profile.bio ?? "");
       if (config.onlyGlobalFounders && geoFocus === "regional") {
@@ -508,6 +517,53 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
         });
       }
 
+      // EMAIL-FIRST: resolve the investor's email BEFORE inserting.
+      let resolvedEmail: string | null = null;
+      let resolvedSource = "website_scraped";
+      let resolvedStatus = "unverified";
+      let resolvedVerified = 0;
+      if (firmSite) {
+        const emailRes = await withTimeout(
+          findEmailForPerson({
+            websiteUrl: firmSite,
+            profileUrl: firmSite,
+            firstName: profile.firstName,
+            lastName: profile.lastName,
+            allowPatternFallback: includeEmailPatterns,
+            verifySmtp,
+            requireNameMatch: true,
+          }),
+          18_000,
+          null,
+        );
+        if (
+          emailRes &&
+          emailRes.email &&
+          emailRes.verified &&
+          emailMatchesPersonName(emailRes.email, profile.firstName, profile.lastName) &&
+          (!isAngelMode || !roleMailbox(emailRes.email))
+        ) {
+          resolvedEmail = emailRes.email;
+          resolvedSource = emailRes.source;
+          resolvedStatus = emailRes.emailStatus ?? "unverified";
+          resolvedVerified = 1;
+        }
+      }
+      if (!resolvedEmail || !resolvedVerified) return;
+
+      // Pitch-form detection only after a verified email is found.
+      let pitchInfo: PitchFormResult = { hasPitchForm: false, pitchFormUrl: null, formKind: null };
+      if (firmSite) {
+        const origin = new URL(firmSite.startsWith("http") ? firmSite : `https://${firmSite}`).origin;
+        if (pitchCache.has(origin)) {
+          pitchInfo = pitchCache.get(origin)!;
+        } else {
+          pitchInfo = await withTimeout(detectPitchFormForSite(origin), 8_000, pitchInfo);
+          pitchCache.set(origin, pitchInfo);
+        }
+      }
+      if (onlyWithPitchForm && !pitchInfo.hasPitchForm) return;
+
       const leadId = await insertLeadRecord(
         {
           sessionId,
@@ -522,10 +578,10 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
           rating: null,
           reviewsCount: null,
           address: profile.firmName,
-          email: null,
-          emailVerified: 0,
-          emailSource: null,
-          emailStatus: null,
+          email: resolvedEmail,
+          emailVerified: resolvedVerified,
+          emailSource: resolvedSource,
+          emailStatus: resolvedStatus,
           mapsUrl: `https://signal.nfx.com/investors/${profile.slug}`,
           pitchFormUrl: pitchInfo.pitchFormUrl,
           hasPitchForm: pitchInfo.hasPitchForm ? 1 : 0,
@@ -550,43 +606,13 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
 
       if (!leadId) return;
 
-      // Async email lookup from firm website
-      if (firmSite) {
-        emailLimit(async () => {
-          const emailRes = await withTimeout(
-            findEmailForPerson({
-              websiteUrl: firmSite,
-              profileUrl: firmSite,
-              firstName: profile.firstName,
-              lastName: profile.lastName,
-              allowPatternFallback: includeEmailPatterns,
-              verifySmtp,
-            }),
-            18_000,
-            null,
-          );
-          if (emailRes && (!isAngelMode || !roleMailbox(emailRes.email))) {
-            await updateLeadEmail(
-              leadId,
-              sessionId,
-              state,
-              emailRes.email,
-              emailRes.verified,
-              emailRes.source,
-              emailRes.emailStatus,
-            );
-          } else {
-            markLeadEmailFailed(leadId);
-          }
-          if (pitchInfo.hasPitchForm && pitchInfo.pitchFormUrl) {
-            await updateLeadPitchForm(leadId, pitchInfo.pitchFormUrl);
-          }
-        }).catch(() => {});
+      if (pitchInfo.hasPitchForm && pitchInfo.pitchFormUrl) {
+        await updateLeadPitchForm(leadId, pitchInfo.pitchFormUrl).catch(() => {});
       }
     };
 
     // Step 2: Process candidate slugs in waves (allows graph expansion if targetVolume > initial list count)
-    while (state.leadsCount < targetVolume && !cancelledSessions.has(sessionId)) {
+    while (state.leadsCount < targetVolume && !cancelledSessions.has(sessionId) && !nfxIsBlocked()) {
       const pending = Array.from(candidateSlugs).filter((s) => !processedSlugs.has(s));
       if (pending.length === 0) break;
 
@@ -596,12 +622,6 @@ export async function runNfxSignalScrape(config: NfxScrapeConfig): Promise<void>
     }
 
     // Drain email queue
-    const drainStart = Date.now();
-    while (emailLimit.pendingCount > 0 || emailLimit.activeCount > 0) {
-      if (Date.now() - drainStart > 300_000 || cancelledSessions.has(sessionId)) break;
-      await new Promise((r) => setTimeout(r, 1_000));
-    }
-
     if (shouldFinalize) await finalizeSession(sessionId, state);
     console.log(`[nfx] session=${sessionId} completed | leads=${state.leadsCount} | emails=${state.emailCount}`);
   } catch (err: any) {

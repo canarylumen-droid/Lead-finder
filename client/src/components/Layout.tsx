@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import type { User } from "../App";
+import BrandMark from "./BrandMark";
 import {
   LayoutDashboard, Settings, Mail, Server, Globe,
-  LogOut, Menu, X, Zap, BarChart2, PanelLeftClose, PanelLeftOpen,
+  LogOut, Menu, X, BarChart2, PanelLeftClose, PanelLeftOpen,
 } from "lucide-react";
 
 interface NavItem {
@@ -54,9 +55,7 @@ function SidebarInner({ current, user, onLogout, onClose, collapsed = false, onT
     <div className="flex flex-col h-full">
       <div className={`flex items-center ${collapsed ? "justify-center px-2" : "justify-between px-4"} py-4 border-b border-[hsl(var(--border))] gap-2`}>
         <div className={`flex items-center ${collapsed ? "justify-center" : "gap-2.5"} min-w-0`}>
-          <div className="w-8 h-8 rounded-lg bg-[hsl(var(--primary))] flex items-center justify-center shrink-0">
-            <Zap size={15} className="text-black" />
-          </div>
+          <BrandMark size={32} />
           {!collapsed && <span className="font-bold text-[hsl(var(--foreground))] truncate">Lead Finder</span>}
         </div>
         {!collapsed && onToggleCollapse && (
@@ -119,9 +118,7 @@ export default function Layout({ user, onLogout, children }: {
         {/* Top bar */}
         <header className="md:hidden flex items-center justify-between px-4 py-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--card))] shrink-0 z-30">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded bg-[hsl(var(--primary))] flex items-center justify-center shrink-0">
-              <Zap size={13} className="text-black" />
-            </div>
+            <BrandMark size={28} />
             <span className="font-bold text-sm text-[hsl(var(--foreground))] truncate">Lead Finder</span>
           </div>
           <button
@@ -147,9 +144,7 @@ export default function Layout({ user, onLogout, children }: {
         >
           <div className="flex items-center justify-between px-4 py-3 border-b border-[hsl(var(--border))]">
             <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded bg-[hsl(var(--primary))] flex items-center justify-center">
-                <Zap size={13} className="text-black" />
-              </div>
+              <BrandMark size={28} />
               <span className="font-bold text-sm text-[hsl(var(--foreground))]">Lead Finder</span>
             </div>
             <button onClick={() => setOpen(false)} className="p-2 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"><X size={18} /></button>

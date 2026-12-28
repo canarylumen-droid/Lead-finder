@@ -96,9 +96,25 @@ async function saveLead(
   website: string | null,
   globalSeen: Set<string>,
 ) {
-  // Phone-only businesses are still useful now that the goal is personal
-  // contact data — don't require a website just to enumerate an email.
-  if (!website && !data.phone) return;
+  // Phone-only businesses cannot yield an email, and email is mandatory.
+  if (!website) return;
+
+  // EMAIL-FIRST: enrich the business website and resolve an email BEFORE
+  // deciding to insert. Leads without a deliverable email are skipped.
+  const enrichment = await emailLimit(() =>
+    withTimeout(
+      enrichBusinessContact(website, {
+        businessName: data.name,
+        businessPhone: data.phone ?? null,
+        allowEmailGuess: true,
+      }),
+      30_000,
+      undefined,
+    ),
+  );
+
+  const email = enrichment?.email ?? (data.email && String(data.email).includes("@") ? data.email : null);
+  if (!email || !String(email).includes("@")) return;
 
   // Cross-session dedup: skip if this user already has this business+city
   // (keys are normalised so "Joe's Plumbing" / "Joes Plumbing LLC" match).
@@ -109,10 +125,28 @@ async function saveLead(
   // business while both are in flight.
   for (const k of dedupeKeys) globalSeen.add(k);
 
+  const mx = await withTimeout(hasMXRecord(email), 4_000, false);
+  const insertData: any = {
+    ...data,
+    email,
+    emailVerified: mx ? 1 : 0,
+    emailStatus: mx ? "mx_verified" : "unverified",
+    emailSource: enrichment?.emailSource ?? (data as any).emailSource ?? "website_scraped",
+    emailType: enrichment?.emailType ?? (data as any).emailType ?? null,
+    contactEnrichedAt: new Date(),
+  };
+  if (enrichment) {
+    if (enrichment.contactName) insertData.contactName = enrichment.contactName;
+    if (enrichment.contactRole) insertData.contactRole = enrichment.contactRole;
+    if (enrichment.contactPhone) insertData.contactPhone = enrichment.contactPhone;
+    if (enrichment.businessStarted) insertData.businessStarted = enrichment.businessStarted;
+    if (enrichment.yearsInBusiness !== null) insertData.yearsInBusiness = enrichment.yearsInBusiness;
+  }
+
   let insertedId: number | null = null;
   try {
     const rows = await (db.insert(leads) as any)
-      .values(data)
+      .values(insertData)
       .onConflictDoNothing()
       .returning({ id: leads.id });
     insertedId = rows[0]?.id ?? null;
@@ -124,71 +158,14 @@ async function saveLead(
   if (!insertedId) return; // DB conflict — keys stay reserved
 
   state.leadsCount++;
+  state.emailCount++;
 
-  if (state.leadsCount % EMIT_EVERY === 0 || state.leadsCount === 1) {
-    await db
-      .update(scrapeSessions)
-      .set({ leadsCount: state.leadsCount, emailCount: state.emailCount })
-      .where(eq(scrapeSessions.id, sessionId))
-      .catch(() => {});
-    emitUpdate(sessionId, state, "running");
-  }
-
-  // People-first website enrichment — never blocks map scraping.
-  // Extracts the owner/founder's real name + role, a direct phone, founding
-  // year/years in business, and the most personal email the site exposes.
-  if (website) {
-    const lid = insertedId;
-    emailLimit(async () => {
-      const enrichment = await withTimeout(
-        enrichBusinessContact(website, {
-          businessName: data.name,
-          businessPhone: data.phone ?? null,
-          allowEmailGuess: true,
-        }),
-        40_000,
-        undefined,
-      );
-
-      // Timed out — leave contact_enriched_at NULL so a later backfill retries.
-      if (enrichment === undefined) return;
-
-      const updates: Record<string, unknown> = { contactEnrichedAt: new Date() };
-      if (enrichment) {
-        if (enrichment.contactName)   updates.contactName   = enrichment.contactName;
-        if (enrichment.contactRole)   updates.contactRole   = enrichment.contactRole;
-        if (enrichment.contactPhone)  updates.contactPhone  = enrichment.contactPhone;
-        if (enrichment.businessStarted) updates.businessStarted = enrichment.businessStarted;
-        if (enrichment.yearsInBusiness !== null) updates.yearsInBusiness = enrichment.yearsInBusiness;
-        // info@/support@ found on the site → stored as-is (corporate inboxes
-        // are kept when the site publishes no personal one; the rank-based
-        // upgrade in routes.ts later swaps in a name mailbox if one appears).
-        if (enrichment.email) {
-          const mx = await withTimeout(hasMXRecord(enrichment.email), 4_000, false);
-          updates.email         = enrichment.email;
-          updates.emailVerified = mx ? 1 : 0;
-          updates.emailStatus   = mx ? "mx_verified" : "unverified";
-          updates.emailSource   = enrichment.emailSource;
-          updates.emailType     = enrichment.emailType;
-        }
-      }
-
-      await (db.update(leads) as any)
-        .set(updates)
-        .where(eq(leads.id, lid))
-        .catch(() => {});
-
-      if (enrichment?.email) {
-        state.emailCount++;
-        await db
-          .update(scrapeSessions)
-          .set({ emailCount: state.emailCount })
-          .where(eq(scrapeSessions.id, sessionId))
-          .catch(() => {});
-        emitUpdate(sessionId, state, "running");
-      }
-    }).catch(() => {});
-  }
+  await db
+    .update(scrapeSessions)
+    .set({ leadsCount: state.leadsCount, emailCount: state.emailCount })
+    .where(eq(scrapeSessions.id, sessionId))
+    .catch(() => {});
+  emitUpdate(sessionId, state, "running");
 }
 
 async function scrapeQuery(opts: {

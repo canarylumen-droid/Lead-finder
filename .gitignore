@@ -20,3 +20,10 @@ npm-debug.log*
 yarn-error.log*
 
 leads-export.csv
+backups/
+LeadFinder_ALL_RECOVERED_LEADS_*.csv
+LeadFinder_DELETED_ONLY_*.csv
+ALL_LEADS_recovered_*.csv
+LeadFinder_RECOVERY_SUMMARY.json
+leads_db_dump_*.json
+recovered_pasted_leads.json

@@ -4,9 +4,10 @@ export interface SessionUpdateEvent {
   sessionId: number;
   leadsCount: number;
   emailCount: number;
-  status: "running" | "completed" | "failed";
+  status: "running" | "completed" | "failed" | "paused";
   leadsPerMinute?: number;
   etaMinutes?: number;
+  startTime?: number;
 }
 
 class ScraperEventBus extends EventEmitter {}

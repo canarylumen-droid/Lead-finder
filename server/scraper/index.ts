@@ -2,9 +2,11 @@ import type { SourceType } from "../../shared/schema.js";
 import { runScrapeSession as runGoogleMapsScrape } from "./google-maps-scraper.js";
 import { runNfxSignalScrape } from "./nfx-signal-scraper.js";
 import { runLinkedinXrayScrape } from "./linkedin-xray-scraper.js";
+import { runTwitterXrayScrape } from "./twitter-xray-scraper.js";
 import { runVcWebsiteScrape } from "./vc-website-scraper.js";
 import { runWebInvestorScrape } from "./web-investor-scraper.js";
 import { runAllSourcesScrape } from "./all-sources.js";
+import { effectivePlatforms } from "./platforms.js";
 import { cancelledSessions, pausedSessions, clearInMemoryLeadState } from "./shared-session.js";
 
 export { cancelledSessions, pausedSessions, clearInMemoryLeadState };
@@ -31,34 +33,71 @@ export interface UnifiedScrapeConfig {
   onlyGlobalFounders?: boolean;
   verifySmtp?: boolean;
   aiEnrich?: boolean;
+  platforms?: string[];
+}
+
+function primaryPlatformFor(sourceType: SourceType): string {
+  switch (sourceType) {
+    case "linkedin_xray":
+      return "linkedin";
+    case "twitter_xray":
+      return "twitter";
+    default:
+      return "web";
+  }
 }
 
 export async function dispatchScrapeSession(config: UnifiedScrapeConfig): Promise<void> {
-  switch (config.sourceType) {
-    case "all":
-      return runAllSourcesScrape({
-        sessionId: config.sessionId,
-        userId: config.userId,
-        niches: config.niches,
-        businessNiches: config.businessNiches,
-        stages: config.stages,
-        roles: config.roles,
-        investorTypes: config.investorTypes,
-        nfxListSlugs: config.nfxListSlugs,
-        firmUrls: config.firmUrls,
-        cities: config.cities,
-        countries: config.countries,
-        cityCountryMap: config.cityCountryMap,
-        maxReviews: config.maxReviews,
-        targetVolume: config.targetVolume,
-        includePhone: config.includePhone,
-        includeEmailPatterns: config.includeEmailPatterns,
-        onlyWithPitchForm: config.onlyWithPitchForm,
-        onlyGlobalFounders: config.onlyGlobalFounders,
-        verifySmtp: config.verifySmtp,
-        aiEnrich: config.aiEnrich,
-      });
+  // Local businesses (Google Maps) always go straight to the Maps scraper.
+  if (config.sourceType === "google_maps") {
+    return runGoogleMapsScrape({
+      sessionId: config.sessionId,
+      userId: config.userId,
+      niches: config.niches,
+      cities: config.cities,
+      cityCountryMap: config.cityCountryMap,
+      maxReviews: config.maxReviews,
+      targetVolume: config.targetVolume,
+      includePhone: config.includePhone,
+    });
+  }
 
+  const sourceType = config.sourceType;
+  // Resolve + persist the platforms actually chosen (primary platform always
+  // included) so every selected platform really runs, in parallel.
+  const platforms = effectivePlatforms(sourceType, config.platforms);
+  const primaryPlatform = primaryPlatformFor(sourceType);
+  const needsMultiSource =
+    sourceType === "all" || platforms.some((p) => p !== primaryPlatform);
+
+  if (needsMultiSource) {
+    return runAllSourcesScrape({
+      sessionId: config.sessionId,
+      userId: config.userId,
+      niches: config.niches,
+      businessNiches: config.businessNiches,
+      stages: config.stages,
+      roles: config.roles,
+      investorTypes: config.investorTypes,
+      nfxListSlugs: config.nfxListSlugs,
+      runNfxSignal: sourceType === "nfx_signal" ? true : undefined,
+      firmUrls: config.firmUrls,
+      cities: config.cities,
+      countries: config.countries,
+      cityCountryMap: config.cityCountryMap,
+      maxReviews: config.maxReviews,
+      targetVolume: config.targetVolume,
+      includePhone: config.includePhone,
+      includeEmailPatterns: config.includeEmailPatterns,
+      onlyWithPitchForm: config.onlyWithPitchForm,
+      onlyGlobalFounders: config.onlyGlobalFounders,
+      verifySmtp: config.verifySmtp,
+      aiEnrich: config.aiEnrich,
+      platforms,
+    });
+  }
+
+  switch (sourceType) {
     case "web_investors":
       return runWebInvestorScrape({
         sessionId: config.sessionId,
@@ -68,11 +107,13 @@ export async function dispatchScrapeSession(config: UnifiedScrapeConfig): Promis
         investorTypes: config.investorTypes ?? [],
         cities: config.cities,
         cityCountryMap: config.cityCountryMap,
+        firmUrls: config.firmUrls ?? [],
         targetVolume: config.targetVolume,
         includeEmailPatterns: config.includeEmailPatterns ?? false,
         onlyWithPitchForm: config.onlyWithPitchForm ?? false,
         onlyGlobalFounders: config.onlyGlobalFounders ?? false,
         verifySmtp: config.verifySmtp ?? true,
+        aiEnrich: config.aiEnrich ?? false,
       });
 
     case "nfx_signal":
@@ -110,6 +151,23 @@ export async function dispatchScrapeSession(config: UnifiedScrapeConfig): Promis
         aiEnrich: config.aiEnrich ?? false,
       });
 
+    case "twitter_xray":
+      return runTwitterXrayScrape({
+        sessionId: config.sessionId,
+        userId: config.userId,
+        niches: config.niches,
+        roles: config.roles ?? [],
+        investorTypes: config.investorTypes ?? [],
+        cities: config.cities,
+        cityCountryMap: config.cityCountryMap,
+        targetVolume: config.targetVolume,
+        includeEmailPatterns: config.includeEmailPatterns ?? false,
+        onlyWithPitchForm: config.onlyWithPitchForm ?? false,
+        onlyGlobalFounders: config.onlyGlobalFounders ?? false,
+        verifySmtp: config.verifySmtp ?? true,
+        aiEnrich: config.aiEnrich ?? false,
+      });
+
     case "vc_websites":
       return runVcWebsiteScrape({
         sessionId: config.sessionId,
@@ -127,17 +185,22 @@ export async function dispatchScrapeSession(config: UnifiedScrapeConfig): Promis
         aiEnrich: config.aiEnrich ?? false,
       });
 
-    case "google_maps":
     default:
-      return runGoogleMapsScrape({
+      return runWebInvestorScrape({
         sessionId: config.sessionId,
         userId: config.userId,
         niches: config.niches,
+        stages: config.stages ?? [],
+        investorTypes: config.investorTypes ?? [],
         cities: config.cities,
         cityCountryMap: config.cityCountryMap,
-        maxReviews: config.maxReviews,
+        firmUrls: config.firmUrls ?? [],
         targetVolume: config.targetVolume,
-        includePhone: config.includePhone,
+        includeEmailPatterns: config.includeEmailPatterns ?? false,
+        onlyWithPitchForm: config.onlyWithPitchForm ?? false,
+        onlyGlobalFounders: config.onlyGlobalFounders ?? false,
+        verifySmtp: config.verifySmtp ?? true,
+        aiEnrich: config.aiEnrich ?? false,
       });
   }
 }

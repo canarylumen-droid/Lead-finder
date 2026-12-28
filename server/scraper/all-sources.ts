@@ -6,9 +6,12 @@ import {
 } from "./shared-session.js";
 import { runScrapeSession } from "./google-maps-scraper.js";
 import { runWebInvestorScrape } from "./web-investor-scraper.js";
-import { runVcWebsiteScrape } from "./vc-website-scraper.js";
 import { runNfxSignalScrape } from "./nfx-signal-scraper.js";
 import { runLinkedinXrayScrape } from "./linkedin-xray-scraper.js";
+import { runTwitterXrayScrape } from "./twitter-xray-scraper.js";
+import pLimit from "p-limit";
+
+const STEP_CONCURRENCY = Math.max(6, Number(process.env.ALL_SOURCES_CONCURRENCY || 8));
 
 /**
  * "All Sources" run-everything session.
@@ -29,6 +32,8 @@ export interface AllSourcesConfig {
   investorTypes?: string[];
   nfxListSlugs?: string[];
   firmUrls?: string[];
+  /** Run the NFX signal source even without explicit list slugs (platform routing). */
+  runNfxSignal?: boolean;
   cities: string[];
   countries: string[];
   cityCountryMap: Record<string, string>;
@@ -40,6 +45,7 @@ export interface AllSourcesConfig {
   onlyGlobalFounders?: boolean;
   verifySmtp?: boolean;
   aiEnrich?: boolean;
+  platforms?: string[];
 }
 
 export async function runAllSourcesScrape(config: AllSourcesConfig): Promise<void> {
@@ -53,6 +59,11 @@ export async function runAllSourcesScrape(config: AllSourcesConfig): Promise<voi
   const investorTypes = config.investorTypes ?? [];
   const nfxListSlugs = config.nfxListSlugs ?? [];
   const firmUrls = config.firmUrls ?? [];
+  const platforms = (config.platforms && config.platforms.length > 0) ? config.platforms : ["web","linkedin","twitter","google_maps"];
+  const wantsWeb = platforms.includes("web");
+  const wantsLinkedin = platforms.includes("linkedin");
+  const wantsTwitter = platforms.includes("twitter");
+  const wantsGoogleMaps = platforms.includes("google_maps");
   const businessNiches = config.businessNiches ?? [];
 
   const common = {
@@ -71,8 +82,13 @@ export async function runAllSourcesScrape(config: AllSourcesConfig): Promise<voi
 
   const steps: Array<{ name: string; run: () => Promise<void> }> = [];
 
+  // Sites already claimed by one Web crawler in this run (prevents the web
+  // investor search and the VC website crawler from crawling the same domain
+  // twice in parallel).
+  const claimedOrigins = new Set<string>();
+
   // Local businesses (Google Maps) — only when business niches + cities given
-  if (businessNiches.length > 0 && config.cities.length > 0) {
+  if (wantsGoogleMaps && businessNiches.length > 0 && config.cities.length > 0) {
     steps.push({
       name: "google_maps",
       run: () =>
@@ -94,7 +110,9 @@ export async function runAllSourcesScrape(config: AllSourcesConfig): Promise<voi
 
   const investorInput = niches.length > 0 || stages.length > 0 || investorTypes.length > 0;
 
-  if (investorInput) {
+  // Unified web + directory + explicit-firm-URL engine (one crawl, shared
+  // claim set so the same domain is never processed twice in this run).
+  if (wantsWeb && (investorInput || firmUrls.length > 0)) {
     steps.push({
       name: "web_investors",
       run: () =>
@@ -105,26 +123,13 @@ export async function runAllSourcesScrape(config: AllSourcesConfig): Promise<voi
           investorTypes,
           cities: config.cities,
           cityCountryMap: config.cityCountryMap,
-        }),
-    });
-  }
-
-  if (investorInput || firmUrls.length > 0) {
-    steps.push({
-      name: "vc_websites",
-      run: () =>
-        runVcWebsiteScrape({
-          ...common,
-          niches,
-          investorTypes,
-          cities: config.cities,
-          cityCountryMap: config.cityCountryMap,
           firmUrls,
+          sharedClaimedOrigins: claimedOrigins,
         }),
     });
   }
 
-  if (investorInput || nfxListSlugs.length > 0) {
+  if (wantsWeb && (nfxListSlugs.length > 0 || config.runNfxSignal)) {
     steps.push({
       name: "nfx_signal",
       run: () =>
@@ -140,11 +145,26 @@ export async function runAllSourcesScrape(config: AllSourcesConfig): Promise<voi
     });
   }
 
-  if (investorInput || roles.length > 0) {
+  if (wantsLinkedin && (investorInput || roles.length > 0)) {
     steps.push({
       name: "linkedin_xray",
       run: () =>
         runLinkedinXrayScrape({
+          ...common,
+          niches,
+          roles,
+          investorTypes,
+          cities: config.cities,
+          cityCountryMap: config.cityCountryMap,
+        }),
+    });
+  }
+
+  if (wantsTwitter && (investorInput || roles.length > 0)) {
+    steps.push({
+      name: "twitter_xray",
+      run: () =>
+        runTwitterXrayScrape({
           ...common,
           niches,
           roles,
@@ -166,23 +186,31 @@ export async function runAllSourcesScrape(config: AllSourcesConfig): Promise<voi
 
   let succeeded = 0;
   const errors: string[] = [];
+  const stepLimit = pLimit(STEP_CONCURRENCY);
 
-  for (const step of steps) {
-    if (cancelledSessions.has(sessionId)) break;
-    if (state.leadsCount >= targetVolume) {
-      console.log(`[all-sources] session=${sessionId} | target volume reached (${state.leadsCount}), stopping`);
-      break;
-    }
-    console.log(`[all-sources] session=${sessionId} → ${step.name} (leads so far: ${state.leadsCount})`);
-    try {
-      await step.run();
-      succeeded++;
-    } catch (err: any) {
-      const msg = `${step.name}: ${err?.message ?? err}`;
-      errors.push(msg);
-      console.error(`[all-sources] session=${sessionId} step failed —`, msg);
-    }
-  }
+  // Run sources in PARALLEL against the shared session/state/dedupe set so
+  // the whole run finishes as fast as the slowest active source instead of
+  // the sum of all of them. Each step is error-isolated.
+  await Promise.all(
+    steps.map((step) =>
+      stepLimit(async () => {
+        if (cancelledSessions.has(sessionId)) return;
+        if (state.leadsCount >= targetVolume) {
+          console.log(`[all-sources] session=${sessionId} | target volume reached (${state.leadsCount}), skipping ${step.name}`);
+          return;
+        }
+        console.log(`[all-sources] session=${sessionId} → ${step.name} (leads so far: ${state.leadsCount})`);
+        try {
+          await step.run();
+          succeeded++;
+        } catch (err: any) {
+          const msg = `${step.name}: ${err?.message ?? err}`;
+          errors.push(msg);
+          console.error(`[all-sources] session=${sessionId} step failed —`, msg);
+        }
+      }),
+    ),
+  );
 
   // Only report failure when every single source failed; otherwise log and finish.
   const fatal = succeeded === 0 && errors.length > 0 ? errors.join("; ") : undefined;

@@ -17,8 +17,12 @@ function broadcast(sessionId: number, payload: object) {
 
 export function setupWebSocketServer(httpServer: Server) {
   const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+  // Every connected dashboard client receives session updates (multi-session
+  // sidebar + newly launched sessions) regardless of which session is selected.
+  const clients = new Set<WebSocket>();
 
   wss.on("connection", (ws) => {
+    clients.add(ws);
     let subscribedSessions = new Set<number>();
 
     ws.on("message", (raw: RawData) => {
@@ -41,6 +45,7 @@ export function setupWebSocketServer(httpServer: Server) {
     });
 
     ws.on("close", () => {
+      clients.delete(ws);
       subscribedSessions.forEach((sid) => {
         subscriptions.get(sid)?.delete(ws);
         if (subscriptions.get(sid)?.size === 0) subscriptions.delete(sid);
@@ -51,9 +56,12 @@ export function setupWebSocketServer(httpServer: Server) {
     ws.on("error", () => ws.terminate());
   });
 
-  // Listen to scraper events and push to subscribed clients
+  // Listen to scraper events and push to all connected clients
   scraperEvents.on("session_update", (evt: SessionUpdateEvent) => {
-    broadcast(evt.sessionId, { type: "session_update", ...evt });
+    const msg = JSON.stringify({ type: "session_update", ...evt });
+    for (const ws of clients) {
+      if (ws.readyState === WebSocket.OPEN) ws.send(msg);
+    }
   });
 
   log("WebSocket server ready at /ws");

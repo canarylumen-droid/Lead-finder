@@ -9,7 +9,7 @@ interface Props {
   onGoToDashboard: () => void;
 }
 
-type SourceType = "all" | "web_investors" | "nfx_signal" | "linkedin_xray" | "vc_websites" | "google_maps";
+type SourceType = "all" | "web_investors" | "nfx_signal" | "linkedin_xray" | "twitter_xray" | "vc_websites" | "google_maps";
 
 interface NfxListItem {
   slug: string;
@@ -19,52 +19,38 @@ interface NfxListItem {
 
 const SOURCE_OPTIONS: Array<{
   id: SourceType;
-  group: "all" | "investors" | "businesses";
+  group: "investors" | "businesses" | "all";
   title: string;
-  badge: string;
   desc: string;
+  badge: string;
 }> = [
   {
     id: "all",
-    group: "all",
-    title: "All Sources (Run Everything)",
-    badge: "Mixed",
-    desc: "Runs local businesses (Google Maps) plus every investor source in one session — one shared dedupe set, so nothing comes back twice.",
-  },
-  {
-    id: "web_investors",
     group: "investors",
-    title: "Web-Wide Investors & Pitch Us",
-    badge: "No AI Needed",
-    desc: "Scans the open web for VCs, angels & funds, extracts partner & pitch emails, checks SMTP/MX, and detects Pitch Us forms.",
-  },
-  {
-    id: "nfx_signal",
-    group: "investors",
-    title: "NFX Signal (VCs & Angels)",
-    badge: "359+ Lists",
-    desc: "Scrapes investor profiles, check sizes, stages, sectors, LinkedIn URLs, Pitch Us forms & firm emails from signal.nfx.com.",
+    title: "Investors (Unified - Recommended)",
+    desc: "Finds angels/VCs/funds across public web, OpenVC, Crunchbase, firm sites, directories, and LinkedIn/X discovery. Email verified before saving.",
+    badge: "Email required",
   },
   {
     id: "linkedin_xray",
     group: "investors",
-    title: "LinkedIn X-Ray (Investors & B2B)",
-    badge: "People",
-    desc: "Finds public LinkedIn profiles by role, sector & city, resolves their firm website, Pitch Us form & work emails.",
+    title: "LinkedIn platform (discovery)",
+    desc: "Uses LinkedIn for discovery, then enriches on public web for verified email/social profile.",
+    badge: "LinkedIn",
   },
   {
-    id: "vc_websites",
+    id: "twitter_xray",
     group: "investors",
-    title: "VC Firm Websites (Team & Pitch)",
-    badge: "Deep Crawl",
-    desc: "Crawls VC firm /team, /partners, /pitch & /contact pages for partner emails, LinkedIn links & application forms.",
+    title: "X (Twitter) platform (discovery)",
+    desc: "Uses X/Twitter for discovery, then enriches on public web for verified email/social profile.",
+    badge: "X/Twitter",
   },
   {
     id: "google_maps",
     group: "businesses",
     title: "Local Businesses (Google Maps)",
-    badge: "Classic",
-    desc: "Scrapes local business listings from Google Maps, then finds the owner/founder's real name, direct phone, founding year and most personal email on their website — phone-only listings included.",
+    desc: "Scrapes local businesses and enriches owner/founder contact + verified email from their website.",
+    badge: "Local B2B",
   },
 ];
 
@@ -98,9 +84,82 @@ const ROLE_PRESETS = [
 ];
 const SECTOR_PRESETS = ["AI", "SaaS", "Fintech", "B2B", "Healthcare", "Climate", "Crypto", "Consumer"];
 
+const INVESTOR_PLATFORM_IDS = ["web", "linkedin", "twitter"] as const;
+
+function platformDefaultsFor(sourceType: SourceType): string[] {
+  switch (sourceType) {
+    case "all":
+      return ["web", "linkedin", "twitter"];
+    case "linkedin_xray":
+      return ["linkedin", "web"];
+    case "twitter_xray":
+      return ["twitter", "web"];
+    case "google_maps":
+      return ["google_maps"];
+    default:
+      return ["web"];
+  }
+}
+
+function primaryPlatformFor(sourceType: SourceType): string {
+  if (sourceType === "linkedin_xray") return "linkedin";
+  if (sourceType === "twitter_xray") return "twitter";
+  if (sourceType === "google_maps") return "google_maps";
+  return "web";
+}
+
+/** Platforms that can never be unchecked for a source (primary + web enrichment). */
+function lockedPlatformsFor(sourceType: SourceType): string[] {
+  switch (sourceType) {
+    case "linkedin_xray":
+      return ["linkedin", "web"];
+    case "twitter_xray":
+      return ["twitter", "web"];
+    case "all":
+      return ["web"];
+    case "google_maps":
+      return ["google_maps"];
+    default:
+      return ["web"];
+  }
+}
+
+function PlatformLogo({ id, className = "w-3.5 h-3.5" }: { id: string; className?: string }) {
+  if (id === "linkedin") {
+    return (
+      <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M20.45 20.45h-3.56v-5.57c0-1.33-.03-3.04-1.85-3.04-1.86 0-2.14 1.45-2.14 2.94v5.67H9.34V9h3.42v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28zM5.34 7.43a2.07 2.07 0 1 1 0-4.13 2.07 2.07 0 0 1 0 4.13zM7.12 20.45H3.55V9h3.57v11.45z" />
+      </svg>
+    );
+  }
+  if (id === "twitter") {
+    return (
+      <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M18.24 2.25h3.31l-7.23 8.26 8.5 11.24h-6.66l-5.21-6.82-5.97 6.82H1.67l7.73-8.84L1.25 2.25h6.83l4.71 6.23 5.45-6.23zm-1.16 17.52h1.83L7.08 4.13H5.12l11.96 15.64z" />
+      </svg>
+    );
+  }
+  if (id === "google_maps") {
+    return (
+      <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#34a853" d="M12 22s7-6.1 7-12a7 7 0 1 0-14 0c0 5.9 7 12 7 12z" />
+        <path fill="#4285f4" d="M12 22s7-6.1 7-12a7 7 0 0 0-7-7v19z" />
+        <circle cx="12" cy="10" r="3.1" fill="#fff" />
+        <circle cx="12" cy="10" r="1.45" fill="#ea4335" />
+      </svg>
+    );
+  }
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3c2.7 2.6 4 5.6 4 9s-1.3 6.4-4 9c-2.7-2.6-4-5.6-4-9s1.3-6.4 4-9z" />
+    </svg>
+  );
+}
+
 export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: Props) {
   const [step, setStep] = useState(1);
-  const [sourceType, setSourceType] = useState<SourceType>("web_investors");
+  const [sourceType, setSourceType] = useState<SourceType>("all");
 
   // Shared / Niche inputs
   const [nichesRaw, setNichesRaw] = useState("");
@@ -137,6 +196,46 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
   const [onlyGlobalFounders, setOnlyGlobalFounders] = useState(false);
   const [verifySmtp, setVerifySmtp] = useState(true);
   const [aiEnrich, setAiEnrich] = useState(false);
+  // Platform selection — honored per source; web enrichment is always forced
+  // on when LinkedIn or X/Twitter discovery is selected.
+  const [platforms, setPlatforms] = useState<string[]>(() => platformDefaultsFor("all"));
+
+  const chooseSource = (next: SourceType) => {
+    setSourceType(next);
+    setPlatforms(platformDefaultsFor(next));
+  };
+
+  const togglePlatform = (id: string) => {
+    setPlatforms((prev) => {
+      if (lockedPlatformsFor(sourceType).includes(id)) return prev;
+      let next = prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id];
+      const hasSocial = next.includes("linkedin") || next.includes("twitter");
+      if (hasSocial && !next.includes("web")) next = ["web", ...next];
+      if (!next.includes("web") && !hasSocial) {
+        next = next.filter((p) => p !== "linkedin" && p !== "twitter");
+      }
+      if (next.length === 0) next = [primaryPlatformFor(sourceType)];
+      return Array.from(new Set(next));
+    });
+  };
+
+  const effectivePlatformsForLaunch = (): string[] => {
+    if (sourceType === "google_maps") return ["google_maps"];
+    const out = new Set(platforms);
+    if (sourceType === "linkedin_xray") out.add("linkedin");
+    if (sourceType === "twitter_xray") out.add("twitter");
+    if (out.has("linkedin") || out.has("twitter")) out.add("web");
+    if (out.size === 0) out.add(primaryPlatformFor(sourceType));
+    if (sourceType === "all" && businessNiches.length > 0) out.add("google_maps");
+    return Array.from(out);
+  };
+
+  const microVcFastPath = selectedInvestorTypes.length === 1 && selectedInvestorTypes[0] === "Micro VC";
+
+  const applyMicroVcPreset = () => {
+    setSelectedInvestorTypes(["Micro VC"]);
+    if (!nichesRaw.trim()) setNichesRaw("Healthcare, Medical Imaging");
+  };
 
   const [launching, setLaunching] = useState(false);
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
@@ -250,7 +349,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
     if (sourceType === "nfx_signal" && !niches.length && !selectedNfxSlugs.length && !selectedStages.length && !selectedInvestorTypes.length) {
       return "Pick at least one sector, stage, investor type, or NFX list";
     }
-    if (sourceType === "linkedin_xray" && !niches.length && !roles.length && !selectedInvestorTypes.length) {
+    if ((sourceType === "linkedin_xray" || sourceType === "twitter_xray") && !niches.length && !roles.length && !selectedInvestorTypes.length) {
       return "Enter keywords or select at least one role";
     }
     if (sourceType === "vc_websites" && !niches.length && !firmUrls.length && !selectedInvestorTypes.length) {
@@ -293,6 +392,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
           onlyGlobalFounders,
           verifySmtp,
           aiEnrich,
+          platforms: effectivePlatformsForLaunch(),
         }),
       });
       if (!res.ok) {
@@ -383,24 +483,33 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                             key={opt.id}
                             type="button"
                             data-testid={`source-${opt.id}`}
-                            onClick={() => setSourceType(opt.id)}
+                            onClick={() => chooseSource(opt.id)}
                             className={`text-left p-3.5 rounded-xl border transition ${
                               active
                                 ? "bg-[hsl(var(--primary)/0.12)] border-[hsl(var(--primary)/0.5)] ring-1 ring-[hsl(var(--primary)/0.3)]"
                                 : "bg-[hsl(var(--muted)/0.6)] border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/0.35)]"
                             } ${opt.id === "all" ? "sm:col-span-2" : ""}`}
                           >
-                            <div className="flex items-start justify-between gap-2 mb-1 min-w-0">
-                              <span className={`text-xs font-semibold leading-snug ${active ? "text-[hsl(var(--primary))]" : "text-[hsl(var(--foreground))]"}`}>
-                                {opt.title}
-                              </span>
-                              <span className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <span className={`mt-0.5 shrink-0 flex items-center justify-center w-6 h-6 rounded-md ${
                                 active ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]"
                               }`}>
-                                {opt.badge}
+                                <PlatformLogo id={opt.id === "linkedin_xray" ? "linkedin" : opt.id === "twitter_xray" ? "twitter" : opt.id === "google_maps" ? "google_maps" : "web"} className="w-3.5 h-3.5" />
                               </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-start justify-between gap-2 mb-1 min-w-0">
+                                  <span className={`text-xs font-semibold leading-snug ${active ? "text-[hsl(var(--primary))]" : "text-[hsl(var(--foreground))]"}`}>
+                                    {opt.title}
+                                  </span>
+                                  <span className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                                    active ? "bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]"
+                                  }`}>
+                                    {opt.badge}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-[hsl(var(--muted-foreground))] leading-relaxed">{opt.desc}</p>
+                              </div>
                             </div>
-                            <p className="text-[11px] text-[hsl(var(--muted-foreground))] leading-relaxed">{opt.desc}</p>
                           </button>
                         );
                       })}
@@ -414,9 +523,21 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
             <div className={card + " space-y-5"}>
               {(sourceType === "web_investors" || sourceType === "nfx_signal" || sourceType === "vc_websites" || sourceType === "all") && (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">Investor Types</label>
-                    <div className="flex items-center gap-2 text-[11px]">
+                    <div className="flex items-center gap-2 text-[11px] flex-wrap">
+                      <button
+                        type="button"
+                        data-testid="preset-micro-vc-fast"
+                        onClick={applyMicroVcPreset}
+                        className={`px-2 py-0.5 rounded-md border font-medium transition ${
+                          microVcFastPath
+                            ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                            : "bg-amber-500/10 text-amber-300 border-amber-500/25 hover:border-amber-400/50"
+                        }`}
+                      >
+                        ⚡ Micro VC fast path
+                      </button>
                       <button
                         type="button"
                         onClick={() => setSelectedInvestorTypes([...INVESTOR_TYPE_PRESETS])}
@@ -434,6 +555,14 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                       </button>
                     </div>
                   </div>
+                  {microVcFastPath && (
+                    <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200 leading-relaxed">
+                      <img src="/favicon.svg" alt="" className="w-3.5 h-3.5 shrink-0" draggable={false} />
+                      <span>
+                        <strong>Micro VC fast path:</strong> targeted micro-VC, solo-GP, first-check and nano-fund queries run with verified email + official website links on every lead.
+                      </span>
+                    </div>
+                  )}
                   <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
                     Pick every type to keep everything we find (angels, funds, accelerators, family offices…).
                     Pick a few to only keep those. {selectedInvestorTypes.length}/{INVESTOR_TYPE_PRESETS.length} selected.
@@ -467,6 +596,83 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {sourceType !== "google_maps" && (
+                <div className="p-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted))]/25 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <p className="text-sm font-medium text-[hsl(var(--foreground))]">Platforms <span className="text-[11px] font-normal text-[hsl(var(--muted-foreground))]">— selected platforms run in parallel</span></p>
+                      <p className="text-[11px] text-[hsl(var(--muted-foreground))] mt-0.5">
+                        Primary platform for {SOURCE_OPTIONS.find((o) => o.id === sourceType)?.title ?? sourceType} is locked on. Web enrichment always runs with LinkedIn/X so emails can be verified.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        data-testid="platforms-select-all"
+                        onClick={() => setPlatforms(["web", "linkedin", "twitter"])}
+                        className="text-[hsl(var(--primary))] underline underline-offset-2"
+                      >
+                        Select all
+                      </button>
+                      <span className="text-gray-700">·</span>
+                      <button
+                        type="button"
+                        data-testid="platforms-reset"
+                        onClick={() => setPlatforms(platformDefaultsFor(sourceType))}
+                        className="text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] underline underline-offset-2"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {INVESTOR_PLATFORM_IDS.map((id) => {
+                      const on = platforms.includes(id);
+                      const locked = lockedPlatformsFor(sourceType).includes(id);
+                      const meta: Record<string, { label: string; hint: string }> = {
+                        web: { label: "Web / Directories", hint: "OpenVC, Crunchbase, firm sites" },
+                        linkedin: { label: "LinkedIn", hint: "People + firm discovery" },
+                        twitter: { label: "X / Twitter", hint: "Investor profiles + enrichment" },
+                      };
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          data-testid={`platform-${id}`}
+                          onClick={() => togglePlatform(id)}
+                          aria-pressed={on}
+                          title={locked ? `${meta[id].label} is required for this source` : on ? `Disable ${meta[id].label}` : `Enable ${meta[id].label}`}
+                          className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs border transition ${
+                            on
+                              ? "bg-[hsl(var(--primary)/0.14)] border-[hsl(var(--primary)/0.45)] text-[hsl(var(--foreground))]"
+                              : "bg-[hsl(var(--background))] border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--primary)/0.35)]"
+                          } ${locked ? "cursor-default" : ""}`}
+                        >
+                          <span className={`shrink-0 ${on ? "text-[hsl(var(--primary))]" : ""}`}>
+                            <PlatformLogo id={id} className="w-4 h-4" />
+                          </span>
+                          <span className="text-left leading-tight">
+                            <span className="block font-medium">{meta[id].label}{locked ? " 🔒" : ""}</span>
+                            <span className="block text-[10px] opacity-70">{meta[id].hint}</span>
+                          </span>
+                          <span className={`ml-1 w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
+                            on ? "bg-[hsl(var(--primary))] text-black" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]"
+                          }`}>
+                            {on ? "✓" : ""}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {sourceType === "all" && businessNiches.length > 0 && (
+                    <p className="text-[11px] text-amber-300/90 flex items-center gap-1.5">
+                      <PlatformLogo id="web" className="w-3 h-3" />
+                      Google Maps local-business step will also run because business niches were entered.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -682,7 +888,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                 </>
               )}
 
-              {sourceType === "linkedin_xray" && (
+              {(sourceType === "linkedin_xray" || sourceType === "twitter_xray") && (
                 <>
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-[hsl(var(--foreground)/0.85)]">Target Roles / Titles</label>
@@ -1106,6 +1312,7 @@ export default function Setup({ user, onLaunched, onLogout, onGoToDashboard }: P
                         : (niches.length || roles.length || firmUrls.length || selectedInvestorTypes.length),
                   ],
                   ["Locations", allSelectedCities.length ? `${allSelectedCities.length} cities` : "Global"],
+                  ["Platforms", effectivePlatformsForLaunch().join(" + ")],
                   ...(sourceType === "google_maps"
                     ? [["Max Reviews", maxReviews === 0 ? "No limit" : `≤ ${maxReviews}`]]
                     : [

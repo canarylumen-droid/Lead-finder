@@ -1,4 +1,3 @@
-import { chromium, type Browser } from "playwright-chromium";
 import pLimit from "p-limit";
 import {
   cancelledSessions,
@@ -6,6 +5,7 @@ import {
   loadGlobalSeen,
   insertLeadRecord,
   updateLeadEmail,
+  updateLeadPitchForm,
   markLeadEmailFailed,
   finalizeSession,
   withTimeout,
@@ -13,14 +13,20 @@ import {
   type SessionState,
 } from "./shared-session.js";
 import {
+  fetchPage,
   findEmailForPerson,
   isFirmWebsite,
   isValidEmail,
   verifyEmailAddress,
+  emailMatchesPersonName,
+  discoverInvestorSubpages,
+  extractDomain,
+  isContactableInvestorEmail,
 } from "./email-finder.js";
 import { detectPitchFormForSite, type PitchFormResult } from "./pitch-detector.js";
 import {
   classifyInvestorType,
+  extractMetadataFromPages,
   extractCheckSizeFromText,
   extractSectorsFromText,
   extractStagesFromText,
@@ -29,7 +35,18 @@ import {
   ALL_INVESTOR_TYPES,
   UNCLASSIFIED_LABEL,
 } from "./investor-classifier.js";
+import {
+  isBlockedInvestorHost,
+  isNonInvestorBusiness,
+  isNicheRelevant,
+  isJunkFirmName,
+  isJunkPersonName,
+  isValidInvestorType,
+  isCompatibleInvestorType,
+} from "./investor-quality.js";
+import { isLikelyPersonName } from "./investor-parsers.js";
 import { enrichLeadWithAI } from "./ai-enricher.js";
+import { collectSearchHits } from "./search-engines.js";
 
 export interface LinkedinXrayConfig {
   sessionId: number;
@@ -64,10 +81,15 @@ function parseLinkedinTitle(rawTitle: string): {
   firmName: string | null;
 } | null {
   const cleaned = rawTitle
-    .replace(/\s*\|\s*LinkedIn\s*$/i, "")
+    .replace(/\s*(?:\||-|–|—|·)\s*LinkedIn\s*$/i, "")
     .replace(/\.\.\.$/, "")
     .trim();
   if (!cleaned) return null;
+  const cleanFirm = (raw: string): string | null => {
+    const f = raw.split(/[|·]/)[0].replace(/\s+/g, " ").trim();
+    if (!f || /^linkedin$/i.test(f)) return null;
+    return f;
+  };
 
   // Common formats:
   // "Jane Doe - General Partner at Acme Ventures"
@@ -78,18 +100,30 @@ function parseLinkedinTitle(rawTitle: string): {
 
   let roleTitle: string | null = null;
   let firmName: string | null = null;
+  const ROLE_WORD = /\b(partner|principal|investor|founder|director|associate|analyst|advisor|managing|general|head|chief|ceo|cto|coo|cfo|president|vice president|vp|board|chair|angel|scout|venture|capital|fund|manager|lead|operating|staff|engineer|researcher|scientist|consultant|physician|doctor|surgeon)\b/i;
+  const looksLikeFirmSegment = (s: string) =>
+    s.length >= 2 && s.length <= 60 && /[A-Za-z]/.test(s) &&
+    !/\b(united states|metropolitan area|greater .* area|region)\b/i.test(s);
 
   if (dashParts.length >= 2) {
     const rest = dashParts.slice(1).join(" - ");
     const atMatch = rest.match(/^(.+?)\s+(?:at|@)\s+([^|·,]+?)(?:\s*[|·].*)?$/i);
     if (atMatch) {
       roleTitle = atMatch[1].trim();
-      firmName = atMatch[2].trim();
+      firmName = cleanFirm(atMatch[2]);
     } else if (dashParts.length >= 3) {
       roleTitle = dashParts[1];
-      firmName = dashParts[2].split(/[|·]/)[0].trim();
+      firmName = cleanFirm(dashParts[2]);
     } else {
-      roleTitle = rest.split(/[|·]/)[0].trim();
+      // "Name - Role | ..." → role only; "Name - Company | LinkedIn" → firm
+      const only = rest.split(/[|·]/)[0].trim();
+      if (ROLE_WORD.test(only)) {
+        roleTitle = only;
+      } else if (looksLikeFirmSegment(only)) {
+        firmName = cleanFirm(only);
+      } else {
+        roleTitle = only;
+      }
     }
   }
 
@@ -100,12 +134,12 @@ function parseExperienceFirm(snippet: string): string | null {
   const m = snippet.match(/Experience:\s*([^·\n]+?)(?:\s*·|\s*Education:|\s*Location:|$)/i);
   if (m && m[1]) {
     const f = m[1].trim();
-    if (f.length >= 2 && f.length <= 60) return f;
+    if (f.length >= 2 && f.length <= 60 && !/^linkedin$/i.test(f)) return f;
   }
   const atM = snippet.match(/\b(?:Partner|Principal|Investor|Founder|Director|Managing Director|Associate)\s+(?:at|@|of)\s+([A-Z][A-Za-z0-9&.\- ]{1,40}?)(?=\s*[·,|•.\n]|$)/);
   if (atM && atM[1]) {
     const f = atM[1].trim();
-    if (f.length >= 2 && f.length <= 50) return f;
+    if (f.length >= 2 && f.length <= 50 && !/^linkedin$/i.test(f)) return f;
   }
   return null;
 }
@@ -116,44 +150,26 @@ function parseSnippetLocation(snippet: string): string | null {
   return null;
 }
 
-async function findFirmWebsite(browser: Browser, firmName: string): Promise<string | null> {
+async function findFirmWebsite(
+  firmName: string,
+  shouldStop?: () => boolean,
+): Promise<string | null> {
   if (!firmName || firmName.length < 2) return null;
-  const context = await browser.newContext({
-    userAgent:
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    locale: "en-US",
-  });
   try {
-    const page = await context.newPage();
-    await page.route("**/*.{png,jpg,jpeg,gif,svg,webp,woff,woff2,mp4,mp3,ico}", (r) => r.abort());
     const q = `"${firmName}" official website`;
-    await withTimeout(
-      page.goto(`https://search.yahoo.com/search?p=${encodeURIComponent(q)}`, {
-        waitUntil: "domcontentloaded",
-        timeout: 15_000,
-      }),
-      12_000,
-      null,
-    );
-    await sleep(300);
-    const hrefs = await page.evaluate(() => {
-      return Array.from(document.querySelectorAll("div.algo h3 a"))
-        .map((a) => a.getAttribute("href") || "")
-        .filter(Boolean);
-    });
-    for (const h of hrefs) {
+    const hits = await collectSearchHits(null, q, 1, undefined, shouldStop);
+    for (const h of hits) {
       try {
-        const u = new URL(h);
+        const u = new URL(h.href);
         const host = u.hostname.toLowerCase();
         if (SKIP_COMPANY_HOSTS.some((s) => host === s || host.endsWith(`.${s}`))) continue;
+        if (isBlockedInvestorHost(host)) continue;
         if (isFirmWebsite(u.origin)) return u.origin;
       } catch {}
     }
     return null;
   } catch {
     return null;
-  } finally {
-    await context.close().catch(() => {});
   }
 }
 
@@ -164,8 +180,12 @@ function buildXrayQueries(config: LinkedinXrayConfig): Array<{ query: string; ni
       ? config.investorTypes
       : ["Venture Capital", "Angel Investor"];
   const roles = config.roles.length > 0 ? config.roles : [""];
-  const cities = config.cities.length > 0 ? config.cities : [""];
-  const isAngelMode = (config.investorTypes ?? []).some((t) => /angel/i.test(t));
+  const rawCities = config.cities.length > 0 ? config.cities : [""];
+  const cities = Array.from(
+    new Set(rawCities.map((c) => (/^(global|worldwide|anywhere|remote)$/i.test(c.trim()) ? "" : c.trim()))),
+  );
+  const invTypesForAngel = config.investorTypes ?? [];
+  const isAngelMode = invTypesForAngel.length > 0 && invTypesForAngel.every((t) => /angel/i.test(t));
 
   const queries: Array<{ query: string; niche: string; city: string; country: string }> = [];
   const seen = new Set<string>();
@@ -177,17 +197,14 @@ function buildXrayQueries(config: LinkedinXrayConfig): Array<{ query: string; ni
     queries.push({ query: q, niche, city, country });
   };
 
-  for (const kw of keywords) {
-    for (const role of roles) {
+  for (const kw of keywords.slice(0, 2)) {
+    for (const role of roles.slice(0, 2)) {
       for (const city of cities) {
         const loc = city ? `"${city}"` : "";
         const rolePart = role ? `"${role}"` : "";
-        push(`site:linkedin.com/in "${kw}" ${rolePart} ${loc}`.trim(), role ? `${kw} - ${role}` : kw, city || "Global", city ? (config.cityCountryMap[city] ?? "Global") : "Global");
-        push(`site:linkedin.com/in "${kw}" ${rolePart} ${loc} "investor" "contact"`.trim(), role ? `${kw} - ${role}` : kw, city || "Global", city ? (config.cityCountryMap[city] ?? "Global") : "Global");
-        if (isAngelMode || /angel/i.test(kw)) {
-          push(`site:linkedin.com/in "angel investor" "${kw}" ${loc}`.trim(), `${kw} - Angel`, city || "Global", city ? (config.cityCountryMap[city] ?? "Global") : "Global");
-          push(`site:linkedin.com/in "operator angel" "${kw}" ${loc}`.trim(), `${kw} - Operator Angel`, city || "Global", city ? (config.cityCountryMap[city] ?? "Global") : "Global");
-        }
+        const meta = { niche: role ? `${kw} - ${role}` : kw, city: city || "Global", country: city ? (config.cityCountryMap[city] ?? "Global") : "Global" };
+        push(`site:linkedin.com/in "${kw}" ${rolePart} ${loc} ("venture capital" OR "angel investor" OR "investor")`.trim(), meta.niche, meta.city, meta.country);
+        push(`site:linkedin.com/in "${kw}" ${rolePart} ${loc} ("portfolio" OR "investments" OR "pitch us" OR "email")`.trim(), meta.niche, meta.city, meta.country);
       }
     }
   }
@@ -201,49 +218,9 @@ function extractEmailsFromText(text: string): string[] {
   return Array.from(new Set(matches.map((e) => e.toLowerCase()).filter(isValidEmail)));
 }
 
-async function huntPersonEmailInWebSnippets(
-  browser: Browser,
-  name: string,
-  hint: string,
-): Promise<string | null> {
-  const context = await browser.newContext({
-    userAgent:
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    locale: "en-US",
-  });
-  try {
-    const page = await context.newPage();
-    await page.route("**/*.{png,jpg,jpeg,gif,svg,webp,woff,woff2,mp4,mp3,ico}", (r) => r.abort());
-    const q = `"${name}" "${hint}" email OR "@"`;
-    await withTimeout(
-      page.goto(`https://search.yahoo.com/search?p=${encodeURIComponent(q)}`, {
-        waitUntil: "domcontentloaded",
-        timeout: 10_000,
-      }),
-      17_000,
-      null,
-    );
-    await sleep(300);
-    const text = await page.evaluate(() => {
-      return Array.from(document.querySelectorAll("div.algo"))
-        .map((d) => d.textContent || "")
-        .join(" \n ");
-    });
-    const emails = extractEmailsFromText(text);
-    const first = name.split(/\s+/)[0]?.toLowerCase() ?? "";
-    const last = name.split(/\s+/).slice(-1)[0]?.toLowerCase() ?? "";
-    emails.sort((a, b) => {
-      const aMatch = (first && a.includes(first) ? 2 : 0) + (last && a.includes(last) ? 2 : 0);
-      const bMatch = (first && b.includes(first) ? 2 : 0) + (last && b.includes(last) ? 2 : 0);
-      return bMatch - aMatch;
-    });
-    return emails[0] ?? null;
-  } catch {
-    return null;
-  } finally {
-    await context.close().catch(() => {});
-  }
-}
+// Team/contact/pitch pages are discovered per homepage and fetched once per
+// firm website, then reused by email finding, pitch-form detection and
+// multiple profiles from the same firm.
 
 export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise<void> {
   const {
@@ -255,99 +232,110 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
   const shouldFinalize = config.finalize !== false;
   const selectedTypes = (config.investorTypes ?? []).filter(Boolean);
   const strictTypes = selectedTypes.length > 0 && selectedTypes.length < ALL_INVESTOR_TYPES.length;
-  const isAngelMode = selectedTypes.some((t) => /angel/i.test(t));
+  // Only angel-ONLY requests use angel mode; Angel + VC mixed must keep VCs/role mailboxes.
+  const isAngelMode = selectedTypes.length > 0 && selectedTypes.every((t) => /angel/i.test(t));
   const roleMailbox = (e: string) => /^(info|contact|hello|support|sales|admin|office|team|enquiries|inquiries|press|media|jobs|careers|ir|investorrelations|deals|pitch)@/i.test(e);
   const personalishMailbox = (e: string) => !roleMailbox(e);
   const firmSiteCache = new Map<string, string | null>();
   const pitchCache = new Map<string, PitchFormResult>();
+  const firmPagesCache = new Map<string, Promise<Array<{ url: string; html: string | null }>>>();
+  const firmPagesLimit = pLimit(8);
+  const pitchQueue = pLimit(4);
+  const pitchDefault = (): PitchFormResult => ({ hasPitchForm: false, pitchFormUrl: null, formKind: null });
+  // Supplementary source: never keep an "all sources" run alive indefinitely.
+  // Stop starting new X-Ray work after a bounded window; the web engine owns
+  // the volume target and this step only contributes when it can.
+  const xrayDeadline = Date.now() + Math.max(45_000, Math.min(90_000, targetVolume * 5_000));
+  const stopNow = () =>
+    cancelledSessions.has(sessionId) ||
+    state.leadsCount >= targetVolume ||
+    Date.now() >= xrayDeadline;
 
-  let browser: Browser | null = null;
+  // Fetch a firm's team/contact/pitch pages once and reuse them for email
+  // finding, pitch detection and every profile that maps to the same firm.
+  const getFirmPages = (origin: string): Promise<Array<{ url: string; html: string | null }>> => {
+    const cached = firmPagesCache.get(origin);
+    if (cached) return cached;
+    const task = firmPagesLimit(async () => {
+      const base = origin.startsWith("http") ? origin : `https://${origin}`;
+      const home = await fetchPage(base, 9000);
+      if (!home) return [{ url: base, html: null as string | null }];
+      if (stopNow()) return [{ url: base, html: home }];
+      const subpages = discoverInvestorSubpages(home, base, 5);
+      const rest = await Promise.all(
+        subpages.map(async (u) => ({
+          url: u,
+          html: await fetchPage(u, 8000),
+        })),
+      );
+      return [{ url: base, html: home }, ...rest];
+    }).catch(() => [{ url: origin, html: null as string | null }]);
+    firmPagesCache.set(origin, task);
+    return task;
+  };
+
+  // Pitch-form detection for saved leads runs off the critical path and
+  // reuses already-fetched firm pages (no extra network probes).
+  const schedulePitchDetection = (leadId: number, site: string) => {
+    pitchQueue(async () => {
+      let info = pitchCache.get(site);
+      if (!info) {
+        const pages = await getFirmPages(site);
+        info = await withTimeout(
+          detectPitchFormForSite(site, pages, { probeMissing: false }),
+          8_000,
+          pitchDefault(),
+        );
+        pitchCache.set(site, info);
+      }
+      if (info.hasPitchForm && info.pitchFormUrl) {
+        await updateLeadPitchForm(leadId, info.pitchFormUrl).catch(() => {});
+      }
+    }).catch(() => {});
+  };
 
   try {
-    browser = await chromium.launch({
-      headless: true,
-      args: [
-        "--no-sandbox", "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage", "--disable-gpu",
-      ],
-    });
-
     const queries = buildXrayQueries(config);
     console.log(`[linkedin-xray] session=${sessionId} | queries=${queries.length} | target=${targetVolume}`);
 
-    const queryLimit = pLimit(6);
-    const firmLookupLimit = pLimit(8);
-    const emailLimit = pLimit(50);
+    const queryLimit = pLimit(8);
+    const firmLookupLimit = pLimit(10);
     const seenUrls = new Set<string>();
+    const stats = { seen: 0, noEmail: 0, saved: 0 };
 
     await Promise.all(
       queries.map((q) =>
         queryLimit(async () => {
-          if (cancelledSessions.has(sessionId) || state.leadsCount >= targetVolume) return;
+          if (stopNow()) return;
           if (await waitIfPaused(sessionId, state)) return;
 
-          const context = await browser!.newContext({
-            userAgent:
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            locale: "en-US",
-          });
-
           try {
-            const page = await context.newPage();
-            await page.route("**/*.{png,jpg,jpeg,gif,svg,webp,woff,woff2,mp4,mp3,ico}", (r) => r.abort());
+            const hits = await collectSearchHits(
+              null,
+              q.query,
+              1,
+              (href) => /linkedin\.com\/in\//i.test(href),
+              stopNow,
+            );
 
-            let nextUrl: string | null = `https://search.yahoo.com/search?p=${encodeURIComponent(q.query)}`;
-            let pageNum = 0;
-
-            while (nextUrl && pageNum < 8 && state.leadsCount < targetVolume && !cancelledSessions.has(sessionId)) {
+            for (const item of hits) {
               if (await waitIfPaused(sessionId, state)) break;
-              pageNum++;
-
-              const navOk = await withTimeout(
-                page.goto(nextUrl, { waitUntil: "domcontentloaded", timeout: 12_000 }),
-                25_000,
-                null,
-              );
-              if (!navOk) break;
-              await sleep(400);
-
-              const pageData = await page.evaluate(() => {
-                const body = document.body?.innerText?.toLowerCase() || "";
-                const blocked =
-                  body.includes("verify you are human") ||
-                  body.includes("unusual traffic") ||
-                  body.includes("captcha");
-
-                const results: Array<{ title: string; href: string; snippet: string }> = [];
-                document.querySelectorAll("div.algo").forEach((el) => {
-                  const a = el.querySelector('h3 a, a[href*="linkedin.com/in"]');
-                  const href = a?.getAttribute("href") || "";
-                  const title = el.querySelector("h3")?.textContent?.trim() || a?.textContent?.trim() || "";
-                  const snippet = el.querySelector(".compText, p")?.textContent?.trim() || "";
-                  if (href.includes("linkedin.com/in") && title) {
-                    results.push({ title, href, snippet });
-                  }
-                });
-
-                const next = document.querySelector("a.next")?.getAttribute("href") || null;
-                return { blocked, results, next };
-              });
-
-              if (pageData.blocked) {
-                console.log(`[linkedin-xray] search challenge encountered on page ${pageNum}, stopping query cleanly`);
-                break;
-              }
-              if (pageData.results.length === 0) break;
-
-              for (const item of pageData.results) {
-                if (state.leadsCount >= targetVolume || cancelledSessions.has(sessionId)) break;
+                if (stopNow()) break;
 
                 const cleanLinkedin = item.href.split("?")[0];
                 if (seenUrls.has(cleanLinkedin)) continue;
                 seenUrls.add(cleanLinkedin);
+                stats.seen++;
 
                 const parsed = parseLinkedinTitle(item.title);
-                if (!parsed) continue;
+                if (!parsed) {
+                  if (process.env.LEAD_DEBUG) console.log(`[linkedin-xray-debug] parse-skip title="${(item.title || "").slice(0, 90)}"`);
+                  continue;
+                }
+                if (!isLikelyPersonName(parsed.name)) {
+                  if (process.env.LEAD_DEBUG) console.log(`[linkedin-xray-debug] name-skip name="${parsed.name}" title="${(item.title || "").slice(0, 90)}"`);
+                  continue;
+                }
 
                 const inferredFirm = parsed.firmName || parseExperienceFirm(item.snippet);
                 const inferredLoc = parseSnippetLocation(item.snippet);
@@ -364,66 +352,164 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
                   });
                 }
 
-                const finalFirm = aiFields?.firmName || inferredFirm;
+                const finalFirm = (aiFields?.firmName || inferredFirm || "").replace(/\s+/g, " ").trim();
                 const finalRole = aiFields?.roleTitle || parsed.roleTitle;
+                if (!finalFirm || finalFirm.length < 2 || isJunkFirmName(finalFirm) || isJunkPersonName(parsed.name)) {
+                  if (process.env.LEAD_DEBUG) console.log(`[linkedin-xray-debug] firm-skip name="${parsed.name}" firm="${finalFirm}"`);
+                  continue;
+                }
 
                 const nameParts = parsed.name.split(/\s+/);
                 const firstName = nameParts[0] ?? null;
                 const lastName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : null;
 
+                const snippetText = `${item.title} ${item.snippet}`;
+                const snippetMatched = matchInvestorRule(snippetText, [...ALL_INVESTOR_TYPES]);
+                const geoFocus = extractGeoFocusFromText(`${item.snippet ?? ""} ${item.title ?? ""}`);
+
+                // Cheap snippet checks BEFORE spending a search-engine lookup on
+                // the firm website: keeps X-Ray search load and junk low.
+                if (selectedTypes.length > 0) {
+                  const investorSignal = /investor|venture|angel|partner|general partner|managing partner|vc\b|capital|fund|family office|scout|syndicate|startup advisor|lp\b|principal|head of investments/i;
+                  const text = `${item.title ?? ""} ${item.snippet ?? ""} ${parsed.firmName ?? ""}`;
+                  if (!investorSignal.test(text)) {
+                    if (process.env.LEAD_DEBUG) console.log(`[linkedin-xray-debug] signal-skip name="${parsed.name}" firm="${finalFirm}" title="${(item.title || "").slice(0, 80)}"`);
+                    continue;
+                  }
+                }
+                if (config.onlyGlobalFounders && geoFocus === "regional") continue;
+
                 // Resolve firm website (cached) so we can scrape email & check pitch forms
                 let firmWebsite: string | null = null;
-                if (finalFirm) {
-                  const cacheKey = finalFirm.toLowerCase();
-                  if (firmSiteCache.has(cacheKey)) {
-                    firmWebsite = firmSiteCache.get(cacheKey) ?? null;
-                  } else {
-                    firmWebsite = await firmLookupLimit(() => findFirmWebsite(browser!, finalFirm));
-                    firmSiteCache.set(cacheKey, firmWebsite);
+                const cacheKey = finalFirm.toLowerCase();
+                if (firmSiteCache.has(cacheKey)) {
+                  firmWebsite = firmSiteCache.get(cacheKey) ?? null;
+                } else {
+                  firmWebsite = await firmLookupLimit(() => findFirmWebsite(finalFirm, stopNow));
+                  firmSiteCache.set(cacheKey, firmWebsite);
+                }
+                if (!firmWebsite) {
+                  if (process.env.LEAD_DEBUG) console.log(`[linkedin-xray-debug] site-missing firm="${finalFirm}"`);
+                  stats.noEmail++;
+                  continue;
+                }
+                const siteDomain = extractDomain(firmWebsite);
+                if (!siteDomain || isBlockedInvestorHost(siteDomain)) continue;
+
+                const pages = await getFirmPages(firmWebsite);
+                const pageMeta = extractMetadataFromPages(pages, firmWebsite, {
+                  investorType: selectedTypes[0] || "VC Firm",
+                  stages: null,
+                  sectors: config.niches.join(", ") || null,
+                  candidates: [...ALL_INVESTOR_TYPES],
+                });
+                const matchedType = pageMeta.classified ? pageMeta.investorType : snippetMatched;
+                // Angel-only stays strict; other selections accept only types
+                // compatible with what the user asked for (e.g. Micro VC → micro/
+                // seed/VC funds, never family offices or accelerators).
+                if (isAngelMode) {
+                  if (!matchedType || !/angel|individual|operator/i.test(matchedType)) {
+                    if (process.env.LEAD_DEBUG) console.log(`[linkedin-xray-debug] type-skip name="${parsed.name}" firm="${finalFirm}" matched="${matchedType}"`);
+                    continue;
+                  }
+                } else if (strictTypes) {
+                  if (!matchedType || !isCompatibleInvestorType(matchedType, selectedTypes)) {
+                    if (process.env.LEAD_DEBUG) console.log(`[linkedin-xray-debug] type-skip name="${parsed.name}" firm="${finalFirm}" matched="${matchedType}" selected=${selectedTypes.join(",")} site=${firmWebsite}`);
+                    continue;
                   }
                 }
+                const ruleType = isValidInvestorType(matchedType)
+                  ? matchedType!
+                  : selectedTypes[0] || "VC Firm";
 
-                let pitchInfo: PitchFormResult = { hasPitchForm: false, pitchFormUrl: null, formKind: null };
-                if (firmWebsite) {
-                  if (pitchCache.has(firmWebsite)) {
-                    pitchInfo = pitchCache.get(firmWebsite)!;
-                  } else {
-                    pitchInfo = await withTimeout(detectPitchFormForSite(firmWebsite), 10_000, pitchInfo);
-                    pitchCache.set(firmWebsite, pitchInfo);
-                  }
+                const combinedText = `${finalFirm} ${item.title ?? ""} ${item.snippet ?? ""} ${pageMeta.summaryText || ""}`;
+                if (isNonInvestorBusiness(siteDomain, finalFirm, combinedText)) {
+                  if (process.env.LEAD_DEBUG) console.log(`[linkedin-xray-debug] noninvestor-skip name="${parsed.name}" firm="${finalFirm}"`);
+                  continue;
                 }
+                if (!isNicheRelevant(combinedText, config.niches)) {
+                  if (process.env.LEAD_DEBUG) console.log(`[linkedin-xray-debug] niche-skip name="${parsed.name}" firm="${finalFirm}"`);
+                  continue;
+                }
+                const ruleStages = pageMeta.stages || extractStagesFromText(snippetText);
+                const ruleSectors = pageMeta.sectors || extractSectorsFromText(snippetText);
+                const ruleCheck = pageMeta.checkSize || extractCheckSizeFromText(snippetText);
 
-                if (onlyWithPitchForm && !pitchInfo.hasPitchForm) {
+                // Email is mandatory: resolve before saving
+                let resolvedEmail: string | null = null;
+                let resolvedEmailSource: string | null = null;
+                let resolvedEmailStatus: string | null = null;
+                let resolvedEmailVerified = 0;
+
+                try {
+                  const snippetEmails = extractEmailsFromText(item.snippet);
+                  if (snippetEmails.length > 0) {
+                    const directEmail = snippetEmails[0];
+                    if (
+                      isContactableInvestorEmail(directEmail, siteDomain, { rowKind: "person", firstName, lastName }) &&
+                      emailMatchesPersonName(directEmail, firstName, lastName) &&
+                      (!isAngelMode || personalishMailbox(directEmail))
+                    ) {
+                      const check = await verifyEmailAddress(directEmail, { smtpCheck: verifySmtp });
+                      if (check.valid) {
+                        resolvedEmail = directEmail;
+                        resolvedEmailSource = "web_snippet";
+                        resolvedEmailStatus = check.status;
+                        resolvedEmailVerified = 1;
+                      }
+                    }
+                  }
+
+                  if (!resolvedEmail) {
+                    const emailRes = await withTimeout(
+                      findEmailForPerson({
+                        websiteUrl: firmWebsite,
+                        firstName,
+                        lastName,
+                        allowPatternFallback: includeEmailPatterns,
+                        verifySmtp,
+                        requireNameMatch: true,
+                        prefetchedPages: pages,
+                      }),
+                      12_000,
+                      null,
+                    );
+                    if (
+                      emailRes &&
+                      emailRes.verified &&
+                      isContactableInvestorEmail(emailRes.email, siteDomain, { rowKind: "person", firstName, lastName }) &&
+                      emailMatchesPersonName(emailRes.email, firstName, lastName) &&
+                      (!isAngelMode || personalishMailbox(emailRes.email))
+                    ) {
+                      resolvedEmail = emailRes.email;
+                      resolvedEmailSource = emailRes.source;
+                      resolvedEmailStatus = emailRes.emailStatus;
+                      resolvedEmailVerified = emailRes.verified ? 1 : 0;
+                    }
+                  }
+                } catch {}
+
+                if (!resolvedEmail) {
+                  if (process.env.LEAD_DEBUG) console.log(`[linkedin-xray-debug] noemail-skip name="${parsed.name}" firm="${finalFirm}" site=${firmWebsite}`);
+                  stats.noEmail++;
                   continue;
                 }
 
-                const snippetEmails = extractEmailsFromText(item.snippet);
-
-                const snippetText = `${item.title} ${item.snippet}`;
-                const matchedType = matchInvestorRule(snippetText, selectedTypes);
-                const ruleType = matchedType ?? UNCLASSIFIED_LABEL;
-                const ruleStages = extractStagesFromText(snippetText);
-                const ruleSectors = extractSectorsFromText(snippetText);
-                const ruleCheck = extractCheckSizeFromText(snippetText);
-                const geoFocus = extractGeoFocusFromText(item.snippet ?? "");
-
-                // In investor mode, keep only profiles that actually look like investors/decision makers.
-                if (selectedTypes.length > 0) {
-                  const investorSignal = /investor|venture|angel|partner|general partner|managing partner|vc\b|capital|fund|family office|scout|syndicate|startup advisor|lp\b|principal|head of investments/i;
-                  const text = `${item.title ?? ""} ${item.snippet ?? ""} ${parsed.firm ?? ""}`;
-                  if (!investorSignal.test(text)) continue;
+                // Pitch-form detection: required before saving only when the
+                // user filters by it; otherwise reuse a cached result or run
+                // it in the background AFTER the lead is saved.
+                let pitchInfo: PitchFormResult = pitchDefault();
+                if (pitchCache.has(firmWebsite)) {
+                  pitchInfo = pitchCache.get(firmWebsite)!;
+                } else if (onlyWithPitchForm) {
+                  pitchInfo = await withTimeout(
+                    detectPitchFormForSite(firmWebsite, pages, { probeMissing: true }),
+                    8_000,
+                    pitchInfo,
+                  );
+                  pitchCache.set(firmWebsite, pitchInfo);
                 }
-
-                // Global-founder check
-                if (config.onlyGlobalFounders && geoFocus === "regional") continue;
-
-                // Respect the investor types the user picked (skipped when they picked them all)
-                if (strictTypes && matchedType) {
-                  const wanted = selectedTypes.map((t) => t.toLowerCase());
-                  const got = (matchedType || "").toLowerCase();
-                  const typeMatch = wanted.some((t) => got === t || got.includes(t) || t.includes(got) || (t.includes("angel") && got.includes("angel")) || (t.includes("micro") && got.includes("micro")));
-                  if (!typeMatch && !(isAngelMode && /angel|individual|operator/i.test(got))) continue;
-                }
+                if (onlyWithPitchForm && !pitchInfo.hasPitchForm) continue;
 
                 const leadId = await insertLeadRecord(
                   {
@@ -434,15 +520,15 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
                     city,
                     country: q.country,
                     name: parsed.name,
-                    phone: null,
+                    phone: pageMeta.phone,
                     website: firmWebsite,
                     rating: null,
                     reviewsCount: null,
                     address: finalFirm,
-                    email: null,
-                    emailVerified: 0,
-                    emailSource: null,
-                    emailStatus: null,
+                    email: resolvedEmail,
+                    emailVerified: resolvedEmailVerified,
+                    emailSource: resolvedEmailSource,
+                    emailStatus: resolvedEmailStatus,
                     mapsUrl: null,
                     pitchFormUrl: pitchInfo.pitchFormUrl,
                     hasPitchForm: pitchInfo.hasPitchForm ? 1 : 0,
@@ -460,80 +546,26 @@ export async function runLinkedinXrayScrape(config: LinkedinXrayConfig): Promise
                   state,
                   globalSeen,
                 );
-
-                if (leadId) {
-                  emailLimit(async () => {
-                    try {
-                      if (snippetEmails.length > 0) {
-                        const directEmail = snippetEmails[0];
-                        if (!isAngelMode || personalishMailbox(directEmail)) {
-                          const check = await verifyEmailAddress(directEmail, { smtpCheck: verifySmtp });
-                          await updateLeadEmail(leadId, sessionId, state, directEmail, check.valid, "web_snippet", check.status);
-                          return;
-                        }
-                      }
-
-                      if (firmWebsite) {
-                        const emailRes = await withTimeout(
-                          findEmailForPerson({
-                            websiteUrl: firmWebsite,
-                            firstName,
-                            lastName,
-                            allowPatternFallback: includeEmailPatterns,
-                            verifySmtp,
-                          }),
-                          12_000,
-                          null,
-                        );
-                        if (emailRes && (!isAngelMode || personalishMailbox(emailRes.email))) {
-                          await updateLeadEmail(leadId, sessionId, state, emailRes.email, emailRes.verified, emailRes.source, emailRes.emailStatus);
-                          return;
-                        }
-                      }
-
-                      const hint = (finalFirm && finalFirm !== "-" && finalFirm.toLowerCase() !== "linkedin")
-                        ? finalFirm
-                        : (q.niche.split(" - ")[0]?.trim() || "investor");
-                      const foundEmail = await firmLookupLimit(() =>
-                        withTimeout(huntPersonEmailInWebSnippets(browser!, parsed.name, hint), 12_000, null),
-                      );
-                      if (foundEmail && (!isAngelMode || personalishMailbox(foundEmail))) {
-                        const check = await verifyEmailAddress(foundEmail, { smtpCheck: verifySmtp });
-                        await updateLeadEmail(leadId, sessionId, state, foundEmail, check.valid, "web_snippet", check.status);
-                        return;
-                      }
-
-                      markLeadEmailFailed(leadId);
-                    } catch {
-                      markLeadEmailFailed(leadId);
-                    }
-                  }).catch(() => { try { markLeadEmailFailed(leadId); } catch {} });
+                if (leadId != null) {
+                  stats.saved++;
+                  if (firmWebsite && !pitchInfo.hasPitchForm) schedulePitchDetection(leadId, firmWebsite);
                 }
-              }
-
-              nextUrl = pageData.next
-                ? (pageData.next.startsWith("http") ? pageData.next : `https://search.yahoo.com${pageData.next}`)
-                : null;
             }
-          } finally {
-            await context.close().catch(() => {});
+          } catch (qErr: any) {
+            // A single bad query must never kill the whole run.
+            console.log(`[linkedin-xray] query skipped (${String(q.query).slice(0, 60)}): ${String(qErr?.message ?? qErr).slice(0, 120)}`);
           }
         }),
       ),
     );
 
-    const drainStart = Date.now();
-    while (emailLimit.pendingCount > 0 || emailLimit.activeCount > 0) {
-      if (Date.now() - drainStart > 300_000 || cancelledSessions.has(sessionId)) break;
-      await sleep(1_000);
-    }
-
     if (shouldFinalize) await finalizeSession(sessionId, state);
-    console.log(`[linkedin-xray] session=${sessionId} completed | leads=${state.leadsCount} | emails=${state.emailCount}`);
+    console.log(`[linkedin-xray] session=${sessionId} completed | leads=${state.leadsCount} | emails=${state.emailCount} | stats=${JSON.stringify(stats)}`);
   } catch (err: any) {
     console.error(`[linkedin-xray] session=${sessionId} FAILED:`, err?.message);
-    if (shouldFinalize) await finalizeSession(sessionId, state, err?.message ?? "LinkedIn X-Ray scrape failed");
-  } finally {
-    if (browser) await browser.close().catch(() => {});
+    if (shouldFinalize) {
+      if (state.leadsCount > 0) await finalizeSession(sessionId, state);
+      else await finalizeSession(sessionId, state, err?.message ?? "LinkedIn X-Ray scrape failed");
+    }
   }
 }

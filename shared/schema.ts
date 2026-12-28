@@ -187,7 +187,7 @@ export const appSettings = pgTable("app_settings", {
 });
 
 // ── API Schemas ───────────────────────────────────────────────────────────────
-export const SOURCE_TYPES = ["google_maps", "nfx_signal", "linkedin_xray", "vc_websites", "web_investors", "all"] as const;
+export const SOURCE_TYPES = ["google_maps", "nfx_signal", "linkedin_xray", "twitter_xray", "vc_websites", "web_investors", "all"] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 
 export const launchSessionSchema = z.object({
@@ -210,6 +210,7 @@ export const launchSessionSchema = z.object({
   onlyGlobalFounders: z.boolean().default(false),
   verifySmtp: z.boolean().default(true),
   aiEnrich: z.boolean().default(false),
+  platforms: z.array(z.enum(["web", "linkedin", "twitter", "google_maps"])).optional().default([]),
 }).superRefine((val, ctx) => {
   if (val.sourceType === "google_maps") {
     if (val.niches.length === 0) {

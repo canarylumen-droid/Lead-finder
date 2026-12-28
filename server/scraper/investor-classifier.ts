@@ -20,13 +20,13 @@ const INVESTOR_TYPE_RULES: Array<{ label: string; pattern: RegExp }> = [
   { label: "Family Office",  pattern: /\b(family\s*office|single[- ]family|multi[- ]family)\b/i },
   { label: "Corporate VC",   pattern: /\b(corporate\s*venture|corporate\s*vc|\bcvc\b|venture\s*arm|corporate\s*investor|corporate\s*innovation)\b/i },
   { label: "Syndicate",      pattern: /\b(syndicate|spv\s*fund|rolling\s*fund|angel\s*syndicate)\b/i },
-  { label: "Angel Investor", pattern: /\b(angel\s*investor|angel\s*group|angel\s*network|super\s*angel|solo\s*angel|we\s+write\s+checks|angel\s*checks)\b/i },
-  { label: "Micro VC",       pattern: /\b(micro[- ]?vc|nano\s*fund|solo\s*gp|first[- ]check\s*fund|first[- ]check\s*vc|emerging\s*manager)\b/i },
-  { label: "Seed Fund",      pattern: /\b(pre[- ]?seed\s*fund|seed\s*fund|seed[- ]stage\s*fund|seed[- ]stage\s*investor|early[- ]stage\s*fund|pre[- ]seed\s+and\s+seed)\b/i },
+  { label: "Angel Investor", pattern: /\b(angel\s*investor|angel\s*group|angel\s*network|angel\s*syndicate|angel\s*fund|super\s*angel|solo\s*angel|active\s*angel|angel\s*investments?|angel\s+invest(?:ing|ments?)?|angel[- ]backed|we\s+write\s+checks|angel\s*checks)\b/i },
+  { label: "Micro VC",       pattern: /\b(micro[- ]?vc|micro\s*venture|nano\s*fund|solo\s*gp|first[- ]check\s*fund|first[- ]check\s*vc|emerging\s*manager)\b/i },
+  { label: "Seed Fund",      pattern: /\b(pre[- ]?seed\s*(?:fund|firm|investor|vc|venture)|seed[- ]stage\s*(?:fund|firm|investor|vc|venture)|seed\s*fund|early[- ]stage\s*(?:fund|firm|investor|venture)|first[- ]check\s*(?:fund|investor)|seed\s+(?:and|&)\s+pre[- ]?seed|back(?:s|ing)?\s+(?:pre[- ]?seed|seed))\b/i },
   { label: "Growth Equity",  pattern: /\b(growth\s*equity|late[- ]stage|growth\s*fund|growth\s*equity\s*fund|series\s*[c-f])\b/i },
   // "VC Firm" is last and needs a strong signal: bare words like "ventures" or
   // "fund" appear on almost every startup site and used to swallow everything.
-  { label: "VC Firm",        pattern: /\b(venture\s*capital(ist)?s?|venture\s*(firm|fund|partners)|vc\s*firm|we(?:'re|\s+are)\s+a\s+venture|portfolio\s*companies|early[- ]stage\s+venture)\b/i },
+  { label: "VC Firm",        pattern: /\b(venture\s*capital(?:ist)?s?|venture\s*(?:firm|fund|partners|investments?)|vc\s*(?:firm|fund)|we(?:'re|\s+are)\s+a\s+venture|we(?:'re|\s+are)\s+[^.\n]{0,30}\binvestors?|portfolio\s*companies|early[- ]stage\s*(?:venture|vc|investor|investment)s?|early[- ]stage\s+founders|seed[- ]stage\s*(?:venture|vc|investor|investment)|investment\s*team|general\s*partner|managing\s*partner|check\s*size|we\s+invest\s+in|we\s+back\s+[^.\n]{0,40}\b(?:founders|startups?|start-ups?|companies)\b|we\s+partner\s+with\s+(?:[^.\n]{0,30}\s+)?founders|we(?:'ve|\s+have)\s+funded|fund(?:ed|s|ing)?\s+[^.\n]{0,25}\b(?:companies|startups?|start-ups?|founders)\b|invests?\s+in\s+(?:early|seed|pre[- ]?seed|healthcare|health|medical|digital\s*health|founders|startups?)|healthcare\s+investor|health\s*tech\s+investor)\b/i },
 ];
 
 /** Label used when no rule matched the scraped text. */
@@ -108,13 +108,11 @@ export function matchInvestorRule(text: string, candidates?: string[]): string |
   const cand = (candidates ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean);
   if (cand.length > 0) {
     const candSet = new Set(cand);
-    // When user selected specific types, only return a match within those types.
+    // When the user selected specific types, only a match for one of those
+    // types counts. Ancillary mentions of other types (e.g. "angel syndicate"
+    // or "family office") must not discard an otherwise matching VC/seed firm.
     for (const rule of INVESTOR_TYPE_RULES) {
       if (candSet.has(rule.label.toLowerCase()) && rule.pattern.test(text)) return rule.label;
-    }
-    // If text clearly matches a different investor type, don't mislabel it as a requested type.
-    for (const rule of INVESTOR_TYPE_RULES) {
-      if (!candSet.has(rule.label.toLowerCase()) && rule.pattern.test(text)) return null;
     }
     return null;
   }
@@ -219,7 +217,7 @@ function isHostMatch(hostname: string, domains: string[]): boolean {
 export function extractMetadataFromPages(
   pages: Array<{ url: string; html: string | null }>,
   origin: string,
-  defaults?: { investorType?: string; stages?: string | null; sectors?: string | null; candidates?: string[] },
+  defaults?: { investorType?: string; stages?: string | null; sectors?: string | null; candidates?: string[]; firmName?: string },
 ): RuleInvestorMetadata {
   let phone: string | null = null;
   let linkedinUrl: string | null = null;
@@ -227,6 +225,7 @@ export function extractMetadataFromPages(
   let crunchbaseUrl: string | null = null;
   let angellistUrl: string | null = null;
   const textChunks: string[] = [];
+  let heroText = "";
 
   for (const p of pages) {
     if (!p.html) continue;
@@ -275,11 +274,30 @@ export function extractMetadataFromPages(
     const bodyText = $("body").text().replace(/\s+/g, " ").trim().slice(0, 4500);
 
     textChunks.push(`${title} ${metaDesc} ${ogDesc} ${headings} ${bodyText}`);
+    if (!heroText) {
+      heroText = `${title} ${metaDesc} ${ogDesc} ${headings} ${bodyText.slice(0, 1100)}`;
+    }
   }
 
   const combinedText = textChunks.join(" ");
   const candidates = defaults?.candidates ?? [];
-  const matched = matchInvestorRule(combinedText, candidates);
+  // When a firm name is supplied (site engine), classify from the homepage
+  // hero + meta first so news/portfolio pages that merely mention "venture
+  // capital" further down can't turn a non-investor into a VC lead. Full page
+  // text is only consulted when the firm name / domain actually looks like a fund.
+  let matched: string | null;
+  if (defaults?.firmName !== undefined) {
+    const host = (() => {
+      try { return new URL(origin).hostname.toLowerCase(); } catch { return ""; }
+    })();
+    const fundLike =
+      /\b(ventures?|capital|partners?|fund|vc|angels?|family\s*office|accelerators?|syndicate|equity|investments?|holdings?)\b/i.test(defaults.firmName) ||
+      /\.(vc|fund|capital|ventures)$/i.test(host);
+    matched = matchInvestorRule(heroText, candidates);
+    if (!matched && fundLike) matched = matchInvestorRule(combinedText, candidates);
+  } else {
+    matched = matchInvestorRule(combinedText, candidates);
+  }
   // No rule matched: with a single user-selected type trust it, with several
   // fall back to a neutral label instead of forcing everything into "VC Firm".
   const fallbackType =

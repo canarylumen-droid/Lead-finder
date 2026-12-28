@@ -17,6 +17,9 @@ interface Session {
   completedAt: string | null;
   errorMessage: string | null;
   leadsPerMinute?: number;
+  startTime?: number;
+  platforms?: string[];
+  config?: Record<string, unknown>;
 }
 
 interface Lead {
@@ -68,6 +71,53 @@ const SOURCE_BADGES: Record<string, { label: string; cls: string }> = {
   google_maps:   { label: "Maps",       cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" },
 };
 
+const PLATFORM_LABELS: Record<string, string> = {
+  web: "Web",
+  linkedin: "LinkedIn",
+  twitter: "X",
+  google_maps: "Maps",
+};
+
+const PLATFORM_CLS: Record<string, string> = {
+  web: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
+  linkedin: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+  twitter: "bg-zinc-500/20 text-zinc-200 border-zinc-500/30",
+  google_maps: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+};
+
+function PlatformLogo({ id, className = "w-3 h-3" }: { id: string; className?: string }) {
+  if (id === "linkedin") {
+    return (
+      <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M20.45 20.45h-3.56v-5.57c0-1.33-.03-3.04-1.85-3.04-1.86 0-2.14 1.45-2.14 2.94v5.67H9.34V9h3.42v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28zM5.34 7.43a2.07 2.07 0 1 1 0-4.13 2.07 2.07 0 0 1 0 4.13zM7.12 20.45H3.55V9h3.57v11.45z" />
+      </svg>
+    );
+  }
+  if (id === "twitter") {
+    return (
+      <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M18.24 2.25h3.31l-7.23 8.26 8.5 11.24h-6.66l-5.21-6.82-5.97 6.82H1.67l7.73-8.84L1.25 2.25h6.83l4.71 6.23 5.45-6.23zm-1.16 17.52h1.83L7.08 4.13H5.12l11.96 15.64z" />
+      </svg>
+    );
+  }
+  if (id === "google_maps") {
+    return (
+      <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#34a853" d="M12 22s7-6.1 7-12a7 7 0 1 0-14 0c0 5.9 7 12 7 12z" />
+        <path fill="#4285f4" d="M12 22s7-6.1 7-12a7 7 0 0 0-7-7v19z" />
+        <circle cx="12" cy="10" r="3.1" fill="#fff" />
+        <circle cx="12" cy="10" r="1.45" fill="#ea4335" />
+      </svg>
+    );
+  }
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3c2.7 2.6 4 5.6 4 9s-1.3 6.4-4 9c-2.7-2.6-4-5.6-4-9s1.3-6.4 4-9z" />
+    </svg>
+  );
+}
+
 const EMAIL_STATUS_BADGES: Record<string, { label: string; cls: string; title: string }> = {
   smtp_verified: { label: "SMTP",      cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30", title: "SMTP RCPT TO accepted" },
   catch_all:     { label: "Catch-all", cls: "bg-yellow-500/20 text-yellow-300 border-yellow-500/30",   title: "Domain MX active (catch-all server)" },
@@ -111,7 +161,7 @@ function etaStr(remaining: number, lpm: number): string {
 }
 
 // -- Animated number hook --
-function useAnimNum(target: number, ms = 500): number {
+function useAnimNum(target: number, ms = 220): number {
   const [cur, setCur] = useState(target);
   const prev = useRef(target);
   useEffect(() => {
@@ -127,96 +177,100 @@ function useAnimNum(target: number, ms = 500): number {
   return cur;
 }
 
-// -- SVG Speedometer --
-function Speedometer({ lpm, maxLpm = 30 }: { lpm: number; maxLpm?: number }) {
-  const frac = Math.min(1, Math.max(0, lpm / maxLpm));
-  const cx = 100, cy = 105, R = 82, needleLen = 68;
+// -- SVG Speedometer (direct live needle: no easing, responds to every lead) --
+function Speedometer({ lpm, maxLpm }: { lpm: number; maxLpm: number }) {
+  const safeMax = Math.max(1, maxLpm);
+  const frac = Math.min(1, Math.max(0, lpm / safeMax));
 
-  // Full arc: from 210° to 330° (going clockwise over the top = 240° sweep)
-  // We'll use 180° (semi-circle): from 180° to 360° in SVG coords
-  // 9 o'clock = 180deg, 12 o'clock = 270deg, 3 o'clock = 0/360deg
+  const cx = 100, cy = 108, R = 82, needleLen = 66;
   const toXY = (svgDeg: number, r = R) => {
     const rad = (svgDeg * Math.PI) / 180;
     return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)] as [number, number];
   };
 
-  // Background arc: 9 o'clock (180deg) -> 3 o'clock (360deg), going clockwise over the top
   const [bx1, by1] = toXY(180);
   const [bx2, by2] = toXY(360);
-
-  // Colored arc up to current needle
-  const currentDeg = 180 + frac * 180; // 180°=left, 270°=top, 360°=right
+  const currentDeg = 180 + frac * 180;
   const [ax2, ay2] = toXY(currentDeg);
   const arcLargeFlag = frac > 0.5 ? 1 : 0;
 
-  // Needle rotation: -90° = 9 o'clock (speed 0), +90° = 3 o'clock (max speed)
-  const needleAngle = -90 + frac * 180;
-  const [tx, ty] = toXY(currentDeg, needleLen);
+  // Needle is drawn pointing left (9 o'clock = 0 speed), then rotated
+  // clockwise around the dial pivot from 0° to 180° by frac.
+  const needleAngle = frac * 180;
 
-  // Color based on speed
   const color = frac < 0.35 ? "#22c55e" : frac < 0.65 ? "#eab308" : frac < 0.85 ? "#f97316" : "#ef4444";
+  const shown = frac * safeMax;
+  const shownLabel = shown >= 100 ? Math.round(shown).toString() : shown.toFixed(1);
 
-  // Tick marks at 0, 25, 50, 75, 100%
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => {
     const d = 180 + f * 180;
-    const [x1, y1] = toXY(d, R - 8);
+    const [x1, y1] = toXY(d, R - 9);
     const [x2, y2] = toXY(d, R + 2);
-    return { x1, y1, x2, y2, label: Math.round(f * maxLpm), labelPos: toXY(d, R + 16) };
+    const [lx, ly] = toXY(d, R + 15);
+    return { x1, y1, x2, y2, lx, ly, major: f === 0 || f === 0.5 || f === 1, label: Math.round(f * safeMax) };
   });
 
   return (
-    <svg viewBox="0 0 200 120" className="w-36 h-24 shrink-0">
-      {/* Gradient defs */}
+    <svg viewBox="0 0 200 132" className="w-44 h-28 shrink-0 overflow-visible" aria-label={`${lpm.toFixed(1)} leads per minute`}>
       <defs>
         <radialGradient id="needleGlow" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="white" stopOpacity="0.8" />
-          <stop offset="100%" stopColor="white" stopOpacity="0" />
+          <stop offset="0%" stopColor={color} stopOpacity="0.55" />
+          <stop offset="100%" stopColor={color} stopOpacity="0" />
         </radialGradient>
+        <linearGradient id="dialFill" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#22c55e" />
+          <stop offset="55%" stopColor="#eab308" />
+          <stop offset="100%" stopColor="#ef4444" />
+        </linearGradient>
       </defs>
 
-      {/* Background arc */}
+      {/* Background track */}
       <path
         d={`M ${bx1.toFixed(1)} ${by1.toFixed(1)} A ${R} ${R} 0 0 1 ${bx2.toFixed(1)} ${by2.toFixed(1)}`}
         fill="none" stroke="#1f2937" strokeWidth="10" strokeLinecap="round"
       />
 
-      {/* Speed fill arc */}
-      {frac > 0.01 && (
+      {/* Colored speed fill arc */}
+      {frac > 0.005 && (
         <path
           d={`M ${bx1.toFixed(1)} ${by1.toFixed(1)} A ${R} ${R} 0 ${arcLargeFlag} 1 ${ax2.toFixed(1)} ${ay2.toFixed(1)}`}
           fill="none" stroke={color} strokeWidth="10" strokeLinecap="round"
-          style={{ transition: "d 0.6s cubic-bezier(0.25,0.46,0.45,0.94), stroke 0.6s" }}
         />
       )}
 
-      {/* Ticks */}
+      {/* Tick marks */}
       {ticks.map(({ x1, y1, x2, y2 }, i) => (
         <line key={i} x1={x1.toFixed(1)} y1={y1.toFixed(1)} x2={x2.toFixed(1)} y2={y2.toFixed(1)}
-          stroke="#374151" strokeWidth={i === 0 || i === 2 || i === 4 ? 2 : 1} />
+          stroke={i === 0 || i === 2 || i === 4 ? "#4b5563" : "#374151"} strokeWidth={i === 0 || i === 2 || i === 4 ? 2 : 1} />
       ))}
 
-      {/* Label: 0 */}
-      <text x="14" y={cy + 14} fill="#4b5563" fontSize="7.5" textAnchor="middle">0</text>
-      {/* Label: max */}
-      <text x="186" y={cy + 14} fill="#4b5563" fontSize="7.5" textAnchor="middle">{maxLpm}+</text>
+      {/* Dial scale labels (0, 50%, max) */}
+      {ticks.filter((t) => t.major).map((t, i) => (
+        <text key={i} x={t.lx.toFixed(1)} y={(t.ly + 3).toFixed(1)} fill="#6b7280" fontSize="7" textAnchor="middle">
+          {t.label}{i === 2 ? "+" : ""}
+        </text>
+      ))}
 
-      {/* Needle */}
-      <line
-        x1={cx} y1={cy}
-        x2={tx.toFixed(1)} y2={ty.toFixed(1)}
-        stroke="white" strokeWidth="2.5" strokeLinecap="round"
-        style={{ transition: "x2 0.6s cubic-bezier(0.25,0.46,0.45,0.94), y2 0.6s cubic-bezier(0.25,0.46,0.45,0.94)" }}
-      />
+      {/* Needle + glow (rotated around pivot) */}
+      <g transform={`rotate(${needleAngle.toFixed(2)} ${cx} ${cy})`}>
+        <circle cx={cx} cy={cy} r="30" fill="url(#needleGlow)" opacity={frac > 0.02 ? 1 : 0} />
+        <line
+          x1={cx} y1={cy}
+          x2={cx - needleLen} y2={cy}
+          stroke={frac > 0.02 ? "#f9fafb" : "#9ca3af"} strokeWidth="2.6" strokeLinecap="round"
+        />
+        <circle cx={cx - needleLen} cy={cy} r="2.4" fill={frac > 0.02 ? color : "#6b7280"} />
+      </g>
 
-      {/* Center cap */}
-      <circle cx={cx} cy={cy} r="5" fill="#374151" />
-      <circle cx={cx} cy={cy} r="3" fill={frac > 0.01 ? color : "#6b7280"} style={{ transition: "fill 0.6s" }} />
+      {/* Center hub */}
+      <circle cx={cx} cy={cy} r="7" fill="#111827" stroke="#374151" strokeWidth="1.5" />
+      <circle cx={cx} cy={cy} r="3.2" fill={frac > 0.01 ? color : "#6b7280"} />
 
-      {/* Speed label */}
-      <text x={cx} y={cy + 22} fill="white" fontSize="13" fontWeight="bold" textAnchor="middle" className="tabular-nums">
-        {lpm}
+      {/* Digital readout */}
+      <text x={cx} y={cy + 30} fill="white" fontSize="14" fontWeight="bold" textAnchor="middle" className="tabular-nums">
+        {shownLabel}
       </text>
-      <text x={cx} y={cy + 33} fill="#6b7280" fontSize="7" textAnchor="middle">leads/min</text>
+      <text x={cx} y={cy + 40} fill="#6b7280" fontSize="7" textAnchor="middle">leads / min live</text>
     </svg>
   );
 }
@@ -255,6 +309,14 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   } | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const autoSelectedRef = useRef(false);
+  // Latest values for the long-lived WebSocket handler (stable connection).
+  const selectedIdRef = useRef<number | null>(null);
+  const leadsPageRef = useRef(1);
+  const sessionsRef = useRef<Session[]>([]);
+  const gaugeIdRef = useRef<number | null>(null);
+  const fetchSessionsRef = useRef<() => Promise<void>>(async () => {});
+  const fetchStatsRef = useRef<(sid?: number | null) => Promise<void>>(async () => {});
+  const fetchLeadsRef = useRef<(sid: number, page: number) => Promise<void>>(async () => {});
 
   const animLeads  = useAnimNum(stats?.totalLeads  ?? 0);
   const animEmails = useAnimNum(stats?.totalEmails ?? 0);
@@ -289,8 +351,9 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     setLoading(false);
   }, [user.id]);
 
-  const fetchStats = useCallback(async () => {
-    const r = await fetch("/api/stats", { headers: { "x-user-id": String(user.id) } });
+  const fetchStats = useCallback(async (sessionId?: number | null) => {
+    const qs = sessionId ? `?sessionId=${sessionId}` : "";
+    const r = await fetch(`/api/stats${qs}`, { headers: { "x-user-id": String(user.id) } });
     setStats(await r.json());
   }, [user.id]);
 
@@ -322,7 +385,15 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
     setLeadsLoading(false);
   }, [user.id, pitchFormOnly, hasEmailOnly, contactOnly, investorTypeFilter, geoFocusFilter]);
 
-  useEffect(() => { fetchSessions(); fetchStats(); }, [fetchSessions, fetchStats]);
+  // Keep latest refs for the stable WS handler.
+  sessionsRef.current = sessions;
+  selectedIdRef.current = selectedId;
+  leadsPageRef.current = leadsPage;
+  fetchSessionsRef.current = fetchSessions;
+  fetchStatsRef.current = fetchStats;
+  fetchLeadsRef.current = (sid: number, page: number) => fetchLeads(sid, page);
+
+  useEffect(() => { fetchSessions(); fetchStats(selectedIdRef.current); }, [fetchSessions, fetchStats]);
 
   // Auto-select latest session on initial load so leads appear right away
   useEffect(() => {
@@ -330,38 +401,97 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
       autoSelectedRef.current = true;
       setSelectedId(sessions[0].id);
       fetchLeads(sessions[0].id, 1);
+      fetchStats(sessions[0].id);
     }
-  }, [sessions, selectedId, fetchLeads]);
+  }, [sessions, selectedId, fetchLeads, fetchStats]);
 
   // Poll while any session is active
   useEffect(() => {
     if (!sessions.some((s) => s.status === "running" || s.status === "paused")) return;
-    const t = setInterval(() => { fetchSessions(); fetchStats(); }, 4000);
+    const t = setInterval(() => {
+      fetchSessions();
+      fetchStats(gaugeIdRef.current);
+    }, 4000);
     return () => clearInterval(t);
   }, [sessions, fetchSessions, fetchStats]);
 
-  // WebSocket - instant updates
+  // WebSocket - stable connection with auto-reconnect and live updates.
+  // Depends only on user.id so selecting a session or paging never drops it.
   useEffect(() => {
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws    = new WebSocket(`${proto}://${location.host}/ws`);
-    wsRef.current = ws;
-    ws.onmessage = (evt) => {
-      try {
-        const msg = JSON.parse(evt.data);
-        if (msg.type === "session_update") {
-          setSessions((prev) => prev.map((s) =>
-            s.id === msg.sessionId
-              ? { ...s, leadsCount: msg.leadsCount, emailCount: msg.emailCount,
-                  status: msg.status, leadsPerMinute: msg.leadsPerMinute }
-              : s,
-          ));
-          if (msg.sessionId === selectedId) fetchLeads(msg.sessionId, leadsPage);
-          fetchStats();
-        }
-      } catch {}
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      ws = new WebSocket(`${proto}://${location.host}/ws`);
+      wsRef.current = ws;
+      ws.onopen = () => {
+        try { ws?.send(JSON.stringify({ type: "subscribe", sessionId: selectedIdRef.current ?? 0 })); } catch {}
+      };
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg.type !== "session_update") return;
+          const sid = Number(msg.sessionId);
+          const nextStatus = msg.status as Session["status"] | undefined;
+          const terminal = nextStatus === "completed" || nextStatus === "failed";
+          const known = sessionsRef.current.some((s) => s.id === sid);
+
+          setSessions((prev) => {
+            if (!prev.some((s) => s.id === sid)) return prev;
+            return prev.map((s) =>
+              s.id === sid
+                ? {
+                    ...s,
+                    leadsCount: typeof msg.leadsCount === "number" ? msg.leadsCount : s.leadsCount,
+                    emailCount: typeof msg.emailCount === "number" ? msg.emailCount : s.emailCount,
+                    status: nextStatus ?? s.status,
+                    leadsPerMinute: typeof msg.leadsPerMinute === "number" ? msg.leadsPerMinute : s.leadsPerMinute,
+                    startTime: typeof msg.startTime === "number" ? msg.startTime : s.startTime,
+                    ...(terminal ? { completedAt: new Date().toISOString() } : {}),
+                  }
+                : s,
+            );
+          });
+
+          // A brand new session (launched in another tab / restart) — reload list.
+          if (!known) void fetchSessionsRef.current();
+
+          if (sid === selectedIdRef.current) {
+            void fetchLeadsRef.current(sid, leadsPageRef.current);
+            if (sid !== gaugeIdRef.current) void fetchStatsRef.current(sid);
+          }
+
+          // Debounced stats/session refresh; terminal transitions also refresh
+          // the session list so the final status/count is authoritative.
+          if (refreshTimer) clearTimeout(refreshTimer);
+          refreshTimer = setTimeout(() => {
+            if (terminal || !known) void fetchSessionsRef.current();
+            void fetchStatsRef.current(gaugeIdRef.current);
+          }, terminal ? 150 : 350);
+        } catch {}
+      };
+      ws.onclose = () => {
+        if (wsRef.current === ws) wsRef.current = null;
+        if (!closed) retry = setTimeout(connect, 1500);
+      };
+      ws.onerror = () => {
+        try { ws?.close(); } catch {}
+      };
     };
-    return () => ws.close();
-  }, [selectedId, leadsPage, fetchLeads, fetchStats]);
+
+    connect();
+    return () => {
+      closed = true;
+      if (retry) clearTimeout(retry);
+      if (refreshTimer) clearTimeout(refreshTimer);
+      try { ws?.close(); } catch {}
+      wsRef.current = null;
+    };
+  }, [user.id]);
 
   const selectSession = (id: number) => {
     setSelectedId(id); setLeadsPage(1); setSearchQ(""); setVerifySummary(null); setEnrichSummary(null);
@@ -412,7 +542,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
       if (r.ok) {
         const d = await r.json();
         setVerifySummary(d);
-        await Promise.all([fetchLeads(sid, leadsPage, pitchFormOnly), fetchStats()]);
+        await Promise.all([fetchLeads(sid, leadsPage, pitchFormOnly), fetchStats(gaugeIdRef.current)]);
       }
     } finally {
       setVerifyingEmails(false);
@@ -436,7 +566,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
         setLeadsPage(1);
         await Promise.all([
           fetchLeads(sid, 1, pitchFormOnly, hasEmailOnly, investorTypeFilter, geoFocusFilter, contactOnly),
-          fetchStats(),
+          fetchStats(gaugeIdRef.current),
         ]);
       }
     } finally {
@@ -499,32 +629,85 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
   const displayLeads    = isSearchMode ? searchResults : leads;
   const selectedSession = sessions.find((s) => s.id === selectedId);
 
-  // Live tick for speedometer
+  // Live tick for the speedometer (1s cadence while anything is active)
   useEffect(() => {
-    const running = selectedSession?.status === "running" || activeSessions.length > 0;
+    const running = selectedSession?.status === "running" || activeSessions.length > 0 || pausedList.length > 0;
     if (!running) return;
     const id = setInterval(() => setPollerNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [activeSessions.length, selectedSession?.status, selectedSession?.id]);
+  }, [activeSessions.length, pausedList.length, selectedSession?.status, selectedSession?.id]);
 
-  // Pick the gauge session: selected if running/paused, else first running
+  // Gauge session: selected if active, otherwise first running/paused, otherwise
+  // the selected session (even completed/failed) so stats stay consistent.
   const gaugeSession = (selectedSession?.status === "running" || selectedSession?.status === "paused")
     ? selectedSession
-    : activeSessions[0] ?? pausedList[0];
+    : activeSessions[0] ?? pausedList[0] ?? selectedSession ?? sessions[0] ?? null;
 
-  const elapsedMinutes = gaugeSession ? Math.max(1/60, (pollerNow - (gaugeSession.startTime ?? pollerNow)) / 60000) : 1;
-  const liveLpm = gaugeSession && gaugeSession.leadsCount > 0 ? (gaugeSession.leadsCount / elapsedMinutes) : 0;
-  const lpm = (gaugeSession?.leadsPerMinute && gaugeSession.leadsPerMinute > 0) ? gaugeSession.leadsPerMinute : liveLpm;
+  // Scope aggregate stats to the gauge session so KPIs, speedometer and the
+  // leads table always describe the same session.
+  useEffect(() => {
+    gaugeIdRef.current = gaugeSession?.id ?? null;
+    fetchStats(gaugeSession?.id ?? null);
+  }, [gaugeSession?.id, fetchStats]);
+
+  // Live arrival rate: count the lead deltas that actually arrived during the
+  // last 10 seconds. No overall-average blending — the needle moves with each
+  // lead, like a real speedometer.
+  const RATE_WINDOW_MS = 10_000;
+  const rateRef = useRef<{ sid: number | null; events: number[]; lastLeads: number }>({
+    sid: null,
+    events: [],
+    lastLeads: 0,
+  });
+  const [liveRate, setLiveRate] = useState(0);
+  useEffect(() => {
+    if (!gaugeSession) { setLiveRate(0); return; }
+    const now = Date.now();
+    const store = rateRef.current;
+    if (store.sid !== gaugeSession.id) {
+      store.sid = gaugeSession.id;
+      store.events = [];
+      store.lastLeads = gaugeSession.leadsCount;
+      setLiveRate(0);
+      return;
+    }
+    const delta = Math.max(0, gaugeSession.leadsCount - store.lastLeads);
+    if (delta > 0) {
+      for (let i = 0; i < delta; i++) store.events.push(now);
+      store.lastLeads = gaugeSession.leadsCount;
+    }
+    store.events = store.events.filter((t) => now - t <= RATE_WINDOW_MS);
+    if (gaugeSession.status !== "running") { setLiveRate(0); return; }
+    setLiveRate(Math.round((store.events.length * 60_000) / RATE_WINDOW_MS));
+  }, [gaugeSession?.id, gaugeSession?.status, gaugeSession?.leadsCount, pollerNow]);
+
+  // Fixed-feel gauge: only grow the scale when a new peak arrives, and shrink
+  // it slowly once the rate really drops — so the needle keeps moving instead
+  // of being re-normalised on every tick.
+  const [gaugeMax, setGaugeMax] = useState(20);
+  useEffect(() => {
+    setGaugeMax(20);
+  }, [gaugeSession?.id]);
+  useEffect(() => {
+    setGaugeMax((prev) => {
+      if (liveRate > prev) return Math.max(20, Math.ceil(liveRate / 10) * 10);
+      if (prev > 20 && liveRate < prev * 0.2) return Math.max(20, Math.ceil((liveRate * 1.5) / 10) * 10);
+      return prev;
+    });
+  }, [liveRate]);
+
+  const lpm = gaugeSession?.status === "running" ? liveRate : 0;
+  const maxLpm = gaugeMax;
   const progressPct = gaugeSession
     ? Math.min(100, Math.round((gaugeSession.leadsCount / Math.max(1, gaugeSession.targetVolume)) * 100))
     : 0;
   const remaining = gaugeSession ? Math.max(0, gaugeSession.targetVolume - gaugeSession.leadsCount) : 0;
 
   const kpis = stats ? [
+    { label: "Leads", value: animLeads, sub: gaugeSession ? `${fmt(remaining)} remaining · ${progressPct}% of ${fmt(gaugeSession.targetVolume)}` : `${sessions.length} sessions · ${sessions.filter((s) => s.status === "completed").length} done`, color: "text-emerald-300", bg: "bg-emerald-500/10" },
+    { label: "Reachable Emails", value: animEmails, sub: `${fmt(stats.verifiedEmails)} verified · ${pct(stats.verifiedEmails, stats.totalEmails)} verified rate`, color: "text-sky-300", bg: "bg-sky-500/10" },
     { label: "Decision Makers", value: stats.peopleNamed ?? 0, sub: `${pct(stats.peopleNamed ?? 0, stats.totalLeads)} named contacts`, color: "text-violet-300", bg: "bg-violet-500/10" },
-    { label: "Reachable Emails", value: animEmails, sub: `${stats.verifiedEmails} verified · ${pct(stats.totalEmails, stats.totalLeads)} coverage`, color: "text-sky-300", bg: "bg-sky-500/10" },
-    { label: "Total Leads", value: animLeads, sub: `${sessions.length} sessions · ${sessions.filter((s) => s.status === "completed").length} done`, color: "text-emerald-300", bg: "bg-emerald-500/10" },
-    { label: "Active Now", value: activeSessions.length + pausedList.length, sub: activeSessions.length > 0 ? `${activeSessions.length} running now` : "No active scrapes", color: activeSessions.length > 0 ? "text-lime-300" : "text-[hsl(var(--muted-foreground))]", bg: activeSessions.length > 0 ? "bg-lime-500/10" : "bg-[hsl(var(--muted))]" },
+    { label: "Active Now", value: activeSessions.length + pausedList.length, sub: activeSessions.length > 0 ? `${activeSessions.length} running now` : gaugeSession ? `Viewing session #${gaugeSession.id} (${gaugeSession.status})` : "No active scrapes", color: activeSessions.length > 0 ? "text-lime-300" : "text-[hsl(var(--muted-foreground))]", bg: activeSessions.length > 0 ? "bg-lime-500/10" : "bg-[hsl(var(--muted))]" },
   ] : [];
 
   const statusColor = (s: Session["status"]) =>
@@ -592,7 +775,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
               {/* Animated SVG speedometer */}
               <div className="flex justify-center sm:justify-start shrink-0">
-                <Speedometer lpm={lpm} maxLpm={30} />
+                <Speedometer lpm={lpm} maxLpm={maxLpm} />
               </div>
 
               {/* Info + controls */}
@@ -600,13 +783,34 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className={`w-2 h-2 rounded-full ${statusDot(gaugeSession.status)}`} />
                   <span className={`text-xs font-bold ${statusColor(gaugeSession.status)}`}>
-                    {gaugeSession.status === "paused" ? "PAUSED" : "SCRAPING"}
+                    {gaugeSession.status === "running"
+                      ? "SCRAPING"
+                      : gaugeSession.status === "paused"
+                        ? "PAUSED"
+                        : gaugeSession.status === "completed"
+                          ? "COMPLETED"
+                          : "FAILED"}
                   </span>
                   <span className="text-xs text-[hsl(var(--foreground)/0.85)] font-medium truncate max-w-[220px] sm:max-w-none">
                     {(gaugeSession.niches ?? []).slice(0, 3).join(", ")}
                   </span>
                   <span className="text-xs text-[hsl(var(--muted-foreground))]">·</span>
                   <span className="text-xs text-[hsl(var(--muted-foreground))] truncate">{(gaugeSession.countries ?? []).join(", ")}</span>
+                </div>
+
+                {/* Selected platforms + source */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {gaugeSession.sourceType && SOURCE_BADGES[gaugeSession.sourceType] && (
+                    <span className={`px-1.5 py-0.5 rounded-md text-[10px] border font-medium ${SOURCE_BADGES[gaugeSession.sourceType].cls}`}>
+                      {SOURCE_BADGES[gaugeSession.sourceType].label}
+                    </span>
+                  )}
+                  {(gaugeSession.platforms ?? []).map((p) => (
+                    <span key={p} className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] border ${PLATFORM_CLS[p] ?? "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))]"}`}>
+                      <PlatformLogo id={p} className="w-3 h-3" />
+                      {PLATFORM_LABELS[p] ?? p}
+                    </span>
+                  ))}
                 </div>
 
                 {/* Progress bar */}
@@ -705,15 +909,29 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
         {/* Main Layout */}
         <div className="flex gap-3 items-start">
 
-          {/* Session sidebar */}
-          <div className={`${sessionsPanelOpen ? "w-60" : "w-10"} shrink-0 space-y-2 hidden md:block transition-all duration-200`}>
-            <div className="flex items-center justify-between gap-1 px-1">
-              {sessionsPanelOpen ? <h2 className="text-xs font-semibold text-[hsl(var(--muted-foreground))] uppercase tracking-wider">Sessions</h2> : <span />}
+          {/* Session sidebar — sticky, full-height, expandable with internal scroll */}
+          <aside
+            data-testid="sessions-sidebar"
+            className={`hidden md:flex flex-col shrink-0 sticky top-3 self-start max-h-[calc(100vh-1.5rem)] bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-xl overflow-hidden transition-all duration-200 ${
+              sessionsPanelOpen ? "w-64" : "w-12"
+            }`}
+          >
+            <div className={`flex items-center gap-1.5 px-2.5 py-2 border-b border-[hsl(var(--border))] shrink-0 ${sessionsPanelOpen ? "justify-between" : "justify-center"}`}>
+              {sessionsPanelOpen && (
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h2 className="text-xs font-semibold text-[hsl(var(--foreground)/0.85)] uppercase tracking-wider">Sessions</h2>
+                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] tabular-nums">
+                    {sessions.length}
+                  </span>
+                </div>
+              )}
               <button
                 type="button"
-                onClick={() => setSessionsPanelOpen(v => !v)}
+                data-testid="sessions-toggle"
+                onClick={() => setSessionsPanelOpen((v) => !v)}
                 title={sessionsPanelOpen ? "Collapse sessions" : "Expand sessions"}
-                className="p-1.5 rounded-md text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] transition"
+                aria-label={sessionsPanelOpen ? "Collapse sessions" : "Expand sessions"}
+                className="p-1.5 rounded-md text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] transition shrink-0"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   {sessionsPanelOpen
@@ -722,66 +940,139 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                 </svg>
               </button>
             </div>
-            {sessionsPanelOpen && sessions.length === 0 && !loading && (
-              <p className="text-xs text-[hsl(var(--muted-foreground))] px-1">No sessions yet - start a scrape!</p>
-            )}
-            {sessionsPanelOpen && <div className="space-y-1.5 max-h-[calc(100vh-400px)] overflow-y-auto pr-1">
-              {sessions.map((s) => {
-                const pctDone = Math.min(100, Math.round((s.leadsCount / Math.max(1, s.targetVolume)) * 100));
-                return (
-                  <button key={s.id} data-testid={`session-${s.id}`} onClick={() => selectSession(s.id)}
-                    className={`w-full text-left rounded-xl border px-3 py-2.5 transition-all ${
-                      selectedId === s.id ? "border-green-500/50 bg-green-500/8" : "border-[hsl(var(--border))] bg-[hsl(var(--card))]/60 hover:border-[hsl(var(--border))]"}`}>
-                    <div className="flex items-center justify-between mb-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className={`w-1.5 h-1.5 rounded-full ${statusDot(s.status)}`} />
-                        <span className={`text-xs font-semibold ${statusColor(s.status)}`}>
-                          {s.status === "paused" ? "paused" : s.status === "running" ? "running" : s.status === "completed" ? "done" : "failed"}
-                        </span>
+
+            {sessionsPanelOpen ? (
+              <div className="flex-1 overflow-y-auto p-2 space-y-1.5" data-testid="sessions-list">
+                {sessions.length === 0 && !loading && (
+                  <p className="text-xs text-[hsl(var(--muted-foreground))] px-1 py-2">No sessions yet — start a scrape!</p>
+                )}
+                {sessions.map((s) => {
+                  const pctDone = Math.min(100, Math.round((s.leadsCount / Math.max(1, s.targetVolume)) * 100));
+                  const statusLabel =
+                    s.status === "running" ? "Running"
+                      : s.status === "paused" ? "Paused"
+                        : s.status === "completed" ? "Completed"
+                          : "Failed";
+                  return (
+                    <div
+                      key={s.id}
+                      data-testid={`session-${s.id}`}
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={selectedId === s.id}
+                      onClick={() => selectSession(s.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          selectSession(s.id);
+                        }
+                      }}
+                      className={`w-full text-left rounded-xl border px-2.5 py-2.5 cursor-pointer transition-all focus:outline-none focus:ring-1 focus:ring-green-500/50 ${
+                        selectedId === s.id
+                          ? "border-green-500/50 bg-green-500/8 shadow-sm"
+                          : "border-[hsl(var(--border))] bg-[hsl(var(--background))]/40 hover:border-[hsl(var(--border))] hover:bg-[hsl(var(--muted))]/30"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5 mb-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${statusDot(s.status)}`} />
+                          <span className={`text-[11px] font-semibold truncate ${statusColor(s.status)}`}>
+                            {statusLabel}
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-[hsl(var(--muted-foreground))] shrink-0">{timeAgo(s.startedAt)}</span>
+                      </div>
+
+                      <p className="text-xs text-[hsl(var(--foreground)/0.9)] font-medium truncate">
+                        {(s.niches ?? []).slice(0, 2).join(", ")}{(s.niches ?? []).length > 2 ? " …" : ""}
+                      </p>
+                      <p className="text-[11px] text-[hsl(var(--muted-foreground))] truncate mt-0.5">
+                        {(s.countries ?? []).join(", ")}
+                      </p>
+
+                      {/* Platforms + source */}
+                      <div className="flex items-center gap-1 flex-wrap mt-1.5">
                         {s.sourceType && SOURCE_BADGES[s.sourceType] && (
-                          <span className={`px-1.5 py-0.2 rounded text-[10px] border ${SOURCE_BADGES[s.sourceType].cls}`}>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] border ${SOURCE_BADGES[s.sourceType].cls}`}>
                             {SOURCE_BADGES[s.sourceType].label}
                           </span>
                         )}
+                        {(s.platforms ?? []).map((p) => (
+                          <span
+                            key={p}
+                            title={PLATFORM_LABELS[p] ?? p}
+                            className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[10px] border ${PLATFORM_CLS[p] ?? "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] border-[hsl(var(--border))]"}`}
+                          >
+                            <PlatformLogo id={p} className="w-2.5 h-2.5" />
+                            {PLATFORM_LABELS[p] ?? p}
+                          </span>
+                        ))}
                       </div>
-                      <span className="text-xs text-[hsl(var(--muted-foreground))]">{timeAgo(s.startedAt)}</span>
-                    </div>
-                    <p className="text-xs text-[hsl(var(--foreground)/0.85)] font-medium truncate">
-                      {(s.niches ?? []).slice(0, 2).join(", ")}{(s.niches ?? []).length > 2 ? " ..." : ""}
-                    </p>
-                    <p className="text-xs text-[hsl(var(--muted-foreground))] truncate mt-0.5">{(s.countries ?? []).join(", ")}</p>
-                    <div className="flex items-center gap-2 mt-1.5">
-                      <span className="text-xs text-[hsl(var(--foreground))] font-bold tabular-nums">{fmt(s.leadsCount)}</span>
-                      <span className="text-xs text-[hsl(var(--muted-foreground))]">leads</span>
-                      <span className="text-xs text-blue-400 tabular-nums">{fmt(s.emailCount)} em</span>
-                    </div>
-                    {(s.status === "running" || s.status === "paused") && (
-                      <div className="mt-1.5 h-1 bg-[hsl(var(--muted))] rounded-full overflow-hidden">
-                        <div className="h-full bg-green-500 rounded-full" style={{ width: `${pctDone}%`, transition: "width 0.7s ease" }} />
+
+                      <div className="flex items-center gap-1.5 mt-2 text-[11px]">
+                        <span className="text-[hsl(var(--foreground))] font-bold tabular-nums">{fmt(s.leadsCount)}</span>
+                        <span className="text-[hsl(var(--muted-foreground))]">leads</span>
+                        <span className="text-[hsl(var(--muted-foreground))]/60">·</span>
+                        <span className="text-blue-400 tabular-nums">{fmt(s.emailCount)}</span>
+                        <span className="text-[hsl(var(--muted-foreground))]">emails</span>
                       </div>
-                    )}
-                    {s.status === "running" && s.leadsPerMinute !== undefined && (
-                      <p className="text-xs text-yellow-400/70 mt-1 tabular-nums">{s.leadsPerMinute} leads/min</p>
-                    )}
-                    {/* Restart button for failed sessions */}
-                    {(s.status === "failed" || s.status === "completed") && (
-                      <button
-                        data-testid={`btn-restart-${s.id}`}
-                        disabled={!!actionLoading}
-                        onClick={(e) => { e.stopPropagation(); sessionAction(s.id, "restart"); }}
-                        className="mt-1.5 flex items-center gap-1 px-2 py-0.5 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] text-xs rounded border border-[hsl(var(--border))] transition disabled:opacity-40"
-                      >
-                        <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
-                        </svg>
-                        Relaunch
-                      </button>
-                    )}
+
+                      {(s.status === "running" || s.status === "paused") && (
+                        <div className="mt-1.5">
+                          <div className="h-1.5 bg-[hsl(var(--muted))] rounded-full overflow-hidden">
+                            <div className="h-full bg-green-500 rounded-full" style={{ width: `${pctDone}%`, transition: "width 0.7s ease" }} />
+                          </div>
+                          <div className="flex items-center justify-between mt-1 text-[10px] text-[hsl(var(--muted-foreground))] tabular-nums">
+                            <span>{pctDone}% of {fmt(s.targetVolume)}</span>
+                            {s.status === "running" && s.leadsPerMinute !== undefined && (
+                              <span className="text-yellow-400/80">{s.leadsPerMinute} leads/min</span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {(s.status === "failed" || s.status === "completed") && (
+                        <button
+                          type="button"
+                          data-testid={`btn-restart-${s.id}`}
+                          disabled={!!actionLoading}
+                          onClick={(e) => { e.stopPropagation(); sessionAction(s.id, "restart"); }}
+                          className="mt-2 inline-flex items-center gap-1 px-2 py-1 bg-[hsl(var(--muted))] hover:bg-[hsl(var(--muted)/0.8)] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] text-[10px] font-medium rounded-md border border-[hsl(var(--border))] transition disabled:opacity-40"
+                        >
+                          <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                          </svg>
+                          Relaunch
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              /* Collapsed mini-rail */
+              <div className="flex-1 overflow-y-auto py-2 px-1.5 space-y-1.5" data-testid="sessions-rail">
+                {sessions.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    data-testid={`session-mini-${s.id}`}
+                    onClick={() => selectSession(s.id)}
+                    title={`#${s.id} · ${s.status} · ${(s.niches ?? []).slice(0, 2).join(", ")} · ${fmt(s.leadsCount)} leads`}
+                    className={`w-full flex flex-col items-center gap-0.5 rounded-lg border py-1.5 transition ${
+                      selectedId === s.id
+                        ? "border-green-500/50 bg-green-500/10"
+                        : "border-transparent hover:border-[hsl(var(--border))] hover:bg-[hsl(var(--muted))]/40"
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${statusDot(s.status)}`} />
+                    <span className="text-[10px] font-semibold text-[hsl(var(--foreground)/0.85)] tabular-nums">#{s.id}</span>
+                    <span className="text-[9px] text-[hsl(var(--muted-foreground))] tabular-nums leading-none">{fmt(s.leadsCount)}</span>
                   </button>
-                );
-              })}
-            </div>}
-          </div>
+                ))}
+              </div>
+            )}
+          </aside>
 
           {/* Lead table area */}
           <div className="flex-1 min-w-0 space-y-3">
@@ -940,7 +1231,7 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
 
             {/* Lead table */}
             {(selectedId !== null || isSearchMode) && (
-              <div className="overflow-x-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
+              <div className="overflow-x-auto w-full min-w-0 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]">
                 {(leadsLoading && !isSearchMode) || (searchLoading && isSearchMode) ? (
                   <div className="flex items-center justify-center py-16 text-[hsl(var(--muted-foreground))] text-sm gap-2">
                     <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -958,16 +1249,17 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                         : "No leads yet - scraping is starting..."}
                   </div>
                 ) : (selectedSession?.sourceType && selectedSession.sourceType !== "google_maps") || displayLeads.some((l) => l.sourceType && l.sourceType !== "google_maps") ? (
-                  <table className="w-full min-w-[860px] text-xs">
+                  <table className="w-full min-w-[980px] text-xs">
                     <thead>
                       <tr className="border-b border-[hsl(var(--border))]/80 text-left">
                         {[
                           ["Lead", ""],
                           ["Firm", "hidden sm:table-cell"],
+                          ["Type", "hidden md:table-cell"],
                           ["Email", ""],
                           ["Pitch", ""],
-                          ["Focus", "hidden md:table-cell"],
-                          ["Size", "hidden lg:table-cell"],
+                          ["Focus", "hidden lg:table-cell"],
+                          ["Size", "hidden xl:table-cell"],
                           ["Links", "hidden lg:table-cell"],
                           ["Web", "hidden xl:table-cell"],
                           ["Location", "hidden xl:table-cell"],
@@ -1015,6 +1307,13 @@ export default function Dashboard({ user, onLogout, onNewScrape }: Props) {
                               )}
                               {lead.roleTitle && <span className="text-[hsl(var(--muted-foreground))] truncate">{lead.roleTitle}</span>}
                             </div>
+                          </td>
+                          <td className="px-3 py-2 hidden md:table-cell">
+                            {lead.investorType ? (
+                              <span className="inline-flex px-1.5 py-0.5 bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 rounded text-[10px] whitespace-nowrap">
+                                {lead.investorType}
+                              </span>
+                            ) : <span className="text-[hsl(var(--muted-foreground))]">-</span>}
                           </td>
                           <td className="px-3 py-2 max-w-[230px]">
                             {lead.email ? (

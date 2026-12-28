@@ -2,6 +2,12 @@ import { db } from "../db.js";
 import { leads, scrapeSessions, type InsertLead } from "../../shared/schema.js";
 import { eq, sql } from "drizzle-orm";
 import { scraperEvents } from "../events.js";
+import { explainRejectedInvestorLead } from "./investor-quality.js";
+
+const LEAD_DEBUG = () => process.env.LEAD_DEBUG === "1";
+function leadDebug(msg: string): void {
+  if (LEAD_DEBUG()) console.log(`[lead-debug] ${msg}`);
+}
 
 export const cancelledSessions = new Set<number>();
 export const pausedSessions = new Set<number>();
@@ -26,13 +32,14 @@ export function emitSessionUpdate(
   status: "running" | "completed" | "failed" | "paused",
 ): void {
   const elapsed = (Date.now() - state.startTime) / 60_000;
-  const lpm = elapsed > 0.05 ? Math.round(state.leadsCount / elapsed) : 0;
+  const lpm = elapsed > 0.05 ? Math.round((state.leadsCount / elapsed) * 10) / 10 : 0;
   scraperEvents.emit("session_update", {
     sessionId,
     leadsCount: state.leadsCount,
     emailCount: state.emailCount,
     status,
     leadsPerMinute: lpm,
+    startTime: state.startTime,
   });
 }
 
@@ -232,6 +239,10 @@ export async function loadGlobalSeen(userId: number): Promise<Set<string>> {
   return seen;
 }
 
+/** Lead ids whose email was already counted at insert time (email-first save).
+ *  Prevents later verification updates from double-counting emailCount. */
+const emailCountedLeadIds = new Set<number>();
+
 /** Called when a lead's email lookup came back empty — lets the firm's next
  *  candidate contact replace this one instead of the firm staying stuck. */
 export function markLeadEmailFailed(leadId: number): void {
@@ -257,6 +268,7 @@ export function clearInMemoryLeadState(userId: number): void {
     if (repKey.startsWith(prefix)) staleLeadIds.push(leadId);
   });
   for (const leadId of staleLeadIds) leadRepKey.delete(leadId);
+  emailCountedLeadIds.clear();
 }
 
 export async function insertLeadRecord(
@@ -265,6 +277,21 @@ export async function insertLeadRecord(
   state: SessionState,
   globalSeen: Set<string>,
 ): Promise<number | null> {
+  // Email is mandatory across the app: never save/count a lead without an email.
+  const email = (data.email || "").trim();
+  if (!email || !email.includes("@")) {
+    leadDebug(`drop no-email | name=${data.name} | firm=${data.firmName} | web=${data.website}`);
+    return null;
+  }
+  // Central safety net: every source must produce typed, clean, niche-plausible
+  // investor leads with a contactable, domain-appropriate address.
+  const rejection = isInvestorLead(data) ? explainRejectedInvestorLead(data) : null;
+  if (rejection) {
+    leadDebug(
+      `drop ${rejection} | name=${data.name} | firm=${data.firmName} | type=${data.investorType} | email=${email} | web=${data.website}`,
+    );
+    return null;
+  }
   const keys = buildLeadDedupeKeys(data);
   const firmKey = investorFirmKey(data);
   const repKey = firmKey ? `${data.userId}:${firmKey}` : null;
@@ -279,7 +306,12 @@ export async function insertLeadRecord(
       // different person we haven't tried yet.
       const better =
         !rep.hasEmail && (Boolean(data.email) || (!samePerson && rep.emailFailed));
-      if (!better) return null;
+      if (!better) {
+        leadDebug(
+          `drop firm-rep-exists | repKey=${repKey} | name=${data.name} | firm=${data.firmName} | email=${email} | rep.leadId=${rep.leadId} rep.session=${rep.sessionId}`,
+        );
+        return null;
+      }
 
       const { sessionId: _s, userId: _u, id: _i, createdAt: _c, ...fields } = data as any;
       try {
@@ -299,6 +331,7 @@ export async function insertLeadRecord(
           leadRepKey.set(rep.leadId, repKey);
 
           if (data.email) {
+            emailCountedLeadIds.add(rep.leadId);
             if (rep.sessionId === sessionId) {
               state.emailCount++;
               await db
@@ -326,7 +359,13 @@ export async function insertLeadRecord(
     }
   }
 
-  if (keys.some((k) => globalSeen.has(k))) return null;
+  const seenHits = keys.filter((k) => globalSeen.has(k));
+  if (seenHits.length > 0) {
+    leadDebug(
+      `drop global-seen | keys=${seenHits.join(",")} | name=${data.name} | firm=${data.firmName} | email=${email} | web=${data.website}`,
+    );
+    return null;
+  }
 
   // Reserve keys BEFORE inserting: queries run in parallel and two of them can
   // discover the same lead at the same time — without this both would pass the
@@ -340,12 +379,19 @@ export async function insertLeadRecord(
       .onConflictDoNothing()
       .returning({ id: leads.id });
     insertedId = rows[0]?.id ?? null;
-  } catch {
+  } catch (err) {
+    leadDebug(`drop db-insert-error | name=${data.name} | firm=${data.firmName} | err=${(err as Error)?.message}`);
     for (const k of keys) globalSeen.delete(k); // let a later attempt retry
     return null;
   }
 
-  if (!insertedId) return null; // real conflict — keep keys reserved
+  if (!insertedId) {
+    leadDebug(`drop db-conflict | name=${data.name} | firm=${data.firmName} | keys=${keys.join(",")}`);
+    return null; // real conflict — keep keys reserved
+  }
+  leadDebug(
+    `saved id=${insertedId} | name=${data.name} | firm=${data.firmName} | type=${data.investorType} | email=${email} | web=${data.website}`,
+  );
 
   if (repKey) {
     firmReps.set(repKey, {
@@ -359,7 +405,10 @@ export async function insertLeadRecord(
   }
 
   state.leadsCount++;
-  if (data.email) state.emailCount++;
+  if (data.email) {
+    state.emailCount++;
+    emailCountedLeadIds.add(insertedId);
+  }
 
   await db
     .update(scrapeSessions)
@@ -401,13 +450,19 @@ export async function updateLeadEmail(
     }
   }
 
-  state.emailCount++;
-  await db
-    .update(scrapeSessions)
-    .set({ emailCount: state.emailCount })
-    .where(eq(scrapeSessions.id, sessionId))
-    .catch(() => {});
-  emitSessionUpdate(sessionId, state, "running");
+  // Only count the email once per lead — email-first inserts already counted it.
+  if (!emailCountedLeadIds.has(leadId)) {
+    emailCountedLeadIds.add(leadId);
+    state.emailCount++;
+    await db
+      .update(scrapeSessions)
+      .set({ emailCount: state.emailCount })
+      .where(eq(scrapeSessions.id, sessionId))
+      .catch(() => {});
+    emitSessionUpdate(sessionId, state, "running");
+  } else {
+    emitSessionUpdate(sessionId, state, "running");
+  }
 }
 
 export async function updateLeadPitchForm(

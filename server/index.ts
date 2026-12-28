@@ -1,7 +1,7 @@
 import "dotenv/config";
 import express, { type Request, Response, NextFunction } from "express";
 import { createServer } from "http";
-import { ensureSchema } from "./db.js";
+import { ensureSchema, closeDatabase } from "./db.js";
 import { router } from "./routes.js";
 import { smtpRouter } from "./smtp-routes.js";
 import { mailcowRouter } from "./mailcow-routes.js";
@@ -70,4 +70,19 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   httpServer.listen({ port, host: "0.0.0.0" }, () => {
     log(`serving on port ${port}`);
   });
+
+  // Graceful shutdown so embedded PGlite flushes cleanly instead of corrupting.
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[server] ${signal} received — closing database…`);
+    try { httpServer.close(); } catch {}
+    try { await closeDatabase(); } catch (err: unknown) {
+      console.error("[server] closeDatabase failed:", (err as Error).message);
+    }
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
 })();

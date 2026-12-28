@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import { promises as dns } from "dns";
 import net from "net";
+import pLimit from "p-limit";
 import { extractPersonCandidatesFromHtml, isLikelyFirstName, isLikelyPersonName } from "./person-extractor.js";
 
 // ─── Department emails that always reply — never filter these ─────────────────
@@ -46,16 +47,112 @@ const PLACEHOLDER_EMAILS = new Set([
   "test@test.com", "user@domain.com", "name@company.com", "name@domain.com",
   "you@example.com", "your@email.com", "email@domain.com", "info@yourdomain.com",
   "contact@yourdomain.com", "johndoe@example.com", "jane@doe.com",
+  "you@startup.com", "you@company.com", "name@startup.com",
 ]);
 
-// Small businesses often publish a free-mail address as their real contact.
-// Accept these on the business's own site, but never accept a random third-party
-// domain (directories, trade portals, template vendors) as the lead's email.
+// Template/placeholder local parts (you@startup.com, your@email.com, name@…).
+const PLACEHOLDER_LOCAL_RE =
+  /^(you|your|yourname|name|email|user|username|test|demo|sample|example|johndoe|janedoe|jdoe|john\.?doe|jane\.?doe|first\.?last|last\.?first|firstname|lastname|your\.?email|your\.?name|cooperation|coop)([._-].*)?$/i;
+
+// Shared/department inboxes that are not a decision-maker or investor contact.
+// Role inboxes that ARE useful for investor outreach (info@, contact@, hello@,
+// pitch@, deals@, founders@, partners@, team@, office@, enquiries@) stay allowed.
+const BLOCKED_CONTACT_LOCAL_RE =
+  /^(support|sales|marketing|press|media|pr|jobs?|careers?|hiring|hr|legal|privacy|policy|policies|terms|security|abuse|billing|accounts?|accounting|invoices?|clientservices?|customers?|customercare|help|helpdesk|webmaster|postmaster|newsletter|news|events?|admissions|noreply|no-?reply|notifications?|alerts?|reception|frontdesk|services?|cooperation|coop|ibd|partnering|sponsorship|exhibitor|registration|subscribe)([._-].*)?$/i;
+const BLOCKED_CONTACT_SUBSTR_RE =
+  /(subscription|attendee|privacy|policy|customercare|clientservice|noreply|newsletter|webmaster|postmaster|no-?reply|cooperation)/i;
+
+// Firm-level rows may only use a genuine shared role / pitch / department
+// mailbox on the firm's own domain. Personal-looking compound locals
+// (alloy.health@, jane.doe@) and vague ones (cooperation@, ibd@) are rejected.
+const FIRM_CONTACT_LOCAL_RE =
+  /^(info|contact|hello|hi|team|partners?|founders?|pitch|deck|deals?|invest(?:ments?|ing|or|ors|mentteam)?|submit|office|enquiries|enquiry|inquiries|inquiry|business|admin|general|mail|email|connect|opportunit(?:y|ies)|newbusiness|startups?|funding|capital|ventures?|vc|fund|ir|investorrelations)$/i;
+
+// Public-sector / education / healthcare-system domains never make good
+// investor contacts (NHS, government, universities, state schools).
+const PUBLIC_SECTOR_DOMAIN_RE =
+  /(^|\.)(gov|edu|mil|nhs|police|parliament|europa)\./i;
+const PUBLIC_SECTOR_CCTLD_RE =
+  /\.(gov|edu|mil|nhs|police|ac)\.[a-z]{2}$/i;
+
+export function isPublicSectorDomain(domain: string | null | undefined): boolean {
+  const d = (domain || "").toLowerCase().replace(/^www\./, "");
+  if (!d) return true;
+  return PUBLIC_SECTOR_DOMAIN_RE.test(d) || PUBLIC_SECTOR_CCTLD_RE.test(d);
+}
+
+export function isBlockedContactLocal(local: string): boolean {
+  const l = (local || "").toLowerCase();
+  if (!l) return true;
+  return BLOCKED_CONTACT_LOCAL_RE.test(l) || BLOCKED_CONTACT_SUBSTR_RE.test(l);
+}
+
+export type InvestorRowKind = "firm" | "person";
+
+export interface ContactableEmailOpts {
+  /** "firm" (default) = company-level row using a role/pitch inbox. */
+  rowKind?: InvestorRowKind;
+  firstName?: string | null;
+  lastName?: string | null;
+}
+
+/**
+ * True when an address is a plausible investor contact:
+ *  - syntactically valid, not a placeholder
+ *  - never free-mail (gmail/outlook/…) and never public-sector (.gov/.edu/.nhs)
+ *  - hosted on the firm's own (or related) domain when siteDomain is known
+ *  - firm rows: whitelisted role / pitch / department inbox only
+ *  - person rows: must match the named person's first/last name
+ */
+export function isContactableInvestorEmail(
+  email: string,
+  siteDomain?: string | null,
+  opts: ContactableEmailOpts = {},
+): boolean {
+  if (!isValidEmail(email)) return false;
+  const lower = email.toLowerCase();
+  const [local, domain] = lower.split("@");
+  if (!local || !domain) return false;
+  if (isFreeMailDomain(domain)) return false;
+  if (isPublicSectorDomain(domain)) return false;
+  if (isBlockedContactLocal(local)) return false;
+  if (siteDomain) {
+    const site = siteDomain.toLowerCase().replace(/^www\./, "");
+    if (!site || !isRelatedDomain(domain, site)) return false;
+  }
+
+  if (opts.rowKind === "person") {
+    const hasFirst = Boolean(cleanToken(opts.firstName));
+    const hasLast = Boolean(cleanToken(opts.lastName));
+    if (!hasFirst && !hasLast) return false;
+    if (!emailMatchesPersonName(lower, opts.firstName, opts.lastName)) return false;
+    return true;
+  }
+
+  // Firm-level row: role / pitch / department whitelist only. Reject compound
+  // locals ("alloy.health@", "jane.doe@").
+  if (/[._-]/.test(local)) return false;
+  return FIRM_CONTACT_LOCAL_RE.test(local);
+}
+
+export function isFirmContactLocal(local: string): boolean {
+  const l = (local || "").toLowerCase();
+  return Boolean(l) && !/[._-]/.test(l) && FIRM_CONTACT_LOCAL_RE.test(l) && !isBlockedContactLocal(l);
+}
+
+// Small businesses often publish a free-mail address as their real contact,
+// but investor leads must be contactable on a firm/company domain — free-mail
+// rows (gmail/outlook/…) are rejected app-wide.
 const FREE_MAIL_DOMAINS = new Set([
   "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "hotmail.co.uk",
-  "live.com", "live.co.uk", "msn.com", "yahoo.com", "yahoo.co.uk", "ymail.com",
-  "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com",
-  "gmx.com", "gmx.net", "gmx.de", "mail.com", "zoho.com", "yandex.com",
+  "live.com", "live.co.uk", "msn.com", "yahoo.com", "yahoo.co.uk", "yahoo.fr",
+  "yahoo.de", "yahoo.in", "ymail.com", "icloud.com", "me.com", "mac.com",
+  "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net",
+  "gmx.de", "gmx.org", "mail.com", "zoho.com", "zohomail.com", "yandex.com",
+  "yandex.ru", "mail.ru", "inbox.com", "fastmail.com", "tutanota.com",
+  "qq.com", "163.com", "126.com",
+  // Social / link-in-bio hosts are never a firm contact domain.
+  "vk.com", "vk.ru", "ok.ru", "t.me", "telegram.me", "linktr.ee", "about.me",
 ]);
 
 export function isFreeMailDomain(domain: string | null | undefined): boolean {
@@ -79,6 +176,7 @@ export function isValidEmail(email: string): boolean {
   if (PLACEHOLDER_EMAILS.has(lower)) return false;
   const [local, domain] = lower.split("@");
   if (!local || !domain) return false;
+  if (PLACEHOLDER_LOCAL_RE.test(local)) return false;
 
   // ── Skip noise domains first — no exceptions ─────────────────────────────────
   if (SKIP_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return false;
@@ -303,24 +401,175 @@ function extractEmailsFromHtml(html: string): string[] {
   return unique.sort((a, b) => scoreEmail(b) - scoreEmail(a));
 }
 
-async function fetchPage(url: string, timeoutMs = 4000): Promise<string | null> {
+// Global HTTP fetch concurrency cap. Scrapers fan out many page fetches at
+// once (40 sites × 10 paths = 400 sockets) which exhausts the OS/undici
+// connection pool and makes every request time out. A single shared queue
+// keeps sockets healthy and makes fetches dramatically more reliable.
+const fetchLimit = pLimit(Math.max(4, Number(process.env.FETCH_CONCURRENCY || 64)));
+
+// Many VC sites only answer on one of the two host spellings (bare vs www. —
+// e.g. tauventures.com fails while www.tauventures.com loads). Remember which
+// spelling answered for a host so subpage fetches go straight to it instead of
+// burning another timeout on the dead variant.
+const preferredHostByBase = new Map<string, string>();
+
+function stripWww(host: string): string {
+  return host.toLowerCase().replace(/^www\./, "");
+}
+
+function alternateHostUrl(rawUrl: string): string | null {
   try {
-    const controller = new AbortController();
-    const timer      = setTimeout(() => controller.abort(), timeoutMs);
-    const res        = await fetch(url, {
-      signal:   controller.signal,
-      headers:  FETCH_HEADERS,
-      redirect: "follow",
-    });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const ct = res.headers.get("content-type") || "";
-    if (!ct.includes("text")) return null;
-    const buf = await res.arrayBuffer();
-    return new TextDecoder().decode(buf.slice(0, 1_000_000)); // 1MB cap — footer contacts can sit past 256KB
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const host = u.hostname.toLowerCase();
+    if (host === "localhost" || /^\d+(\.\d+){3}$/.test(host) || host.includes(":") || host.includes("[")) return null;
+    const labels = host.split(".");
+    // Only toggle between "example.com" and "www.example.com"; leave deeper
+    // subdomains (careers.example.com) untouched.
+    if (!(host.startsWith("www.") || labels.length === 2)) return null;
+    const altHost = host.startsWith("www.") ? host.slice(4) : `www.${host}`;
+    if (!altHost.includes(".")) return null;
+    const alt = new URL(u.toString());
+    alt.hostname = altHost;
+    return alt.toString();
   } catch {
     return null;
   }
+}
+
+function preferredUrlFor(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    const base = stripWww(host);
+    const preferred = preferredHostByBase.get(base);
+    if (preferred && (host === base || host === `www.${base}`) && preferred !== host) {
+      const swapped = new URL(u.toString());
+      swapped.hostname = preferred;
+      return swapped.toString();
+    }
+  } catch {}
+  return rawUrl;
+}
+
+function looksLikeHtmlResponse(contentType: string | null): boolean {
+  // Some servers omit Content-Type entirely — accept and let the body speak.
+  if (!contentType) return true;
+  return /(text\/|html|xml|json)/i.test(contentType);
+}
+
+async function readTextCapped(res: Response, maxBytes = 1_000_000): Promise<string> {
+  const body = res.body;
+  if (!body) {
+    const text = await res.text();
+    return text.length > maxBytes ? text.slice(0, maxBytes) : text;
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.length === 0) continue;
+      const remaining = maxBytes - total;
+      if (value.length >= remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        break;
+      }
+      chunks.push(value);
+      total += value.length;
+    }
+  } finally {
+    // Stop downloading the rest of oversized pages and free the socket.
+    try {
+      await reader.cancel();
+    } catch {}
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return new TextDecoder("utf-8").decode(merged);
+}
+
+function fetchDebugLog(url: string, info: string) {
+  if (process.env.LEAD_DEBUG) console.log(`[fetch-debug] ${url} | ${info}`);
+}
+
+async function fetchPageAttempt(url: string, timeoutMs: number): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: FETCH_HEADERS,
+      redirect: "follow",
+    });
+    if (!res.ok) {
+      fetchDebugLog(url, `HTTP ${res.status}`);
+      try {
+        await res.body?.cancel();
+      } catch {}
+      return null;
+    }
+    if (!looksLikeHtmlResponse(res.headers.get("content-type"))) {
+      fetchDebugLog(url, `bad content-type ${res.headers.get("content-type")}`);
+      try {
+        await res.body?.cancel();
+      } catch {}
+      return null;
+    }
+    const html = await readTextCapped(res, 1_000_000); // 1MB cap — footer contacts can sit past 256KB
+    if (!html || html.trim().length === 0) {
+      fetchDebugLog(url, `empty body (${html?.length ?? 0} chars)`);
+      return null;
+    }
+    try {
+      // Use the final URL (after redirects): if bare.example redirects to
+      // www.example, remember www so subpages skip the redirect hop.
+      const finalUrl = res.url || url;
+      const host = new URL(finalUrl).hostname.toLowerCase();
+      const base = stripWww(host);
+      if (host === base || host === `www.${base}`) preferredHostByBase.set(base, host);
+    } catch {}
+    return html;
+  } catch (err: any) {
+    const cause = err?.cause;
+    fetchDebugLog(
+      url,
+      `ERR ${err?.name || "Error"} ${err?.message || err}${cause ? ` cause=${cause.code || cause.name || ""}:${cause.message || ""}` : ""}`,
+    );
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchPage(url: string, timeoutMs = 4000): Promise<string | null> {
+  // Never give up on a live-but-slow site in 3–4s: fonts/scripts/tracking make
+  // real VC homepages routinely take 5–8s. Keep a floor so legacy calls with
+  // short budgets still succeed.
+  const effectiveTimeout = Math.max(7000, timeoutMs);
+  return fetchLimit(async () => {
+    const primaryUrl = preferredUrlFor(url);
+    const html = await fetchPageAttempt(primaryUrl, effectiveTimeout);
+    if (html) return html;
+    // If we already know which host spelling answers for this domain, the URL
+    // we just tried WAS that spelling — the page itself is missing, so retrying
+    // the dead spelling would only burn another timeout. Only probe the
+    // alternate spelling when nothing is known about this host yet.
+    try {
+      const base = stripWww(new URL(primaryUrl).hostname);
+      if (preferredHostByBase.has(base)) return null;
+    } catch {}
+    const altUrl = alternateHostUrl(primaryUrl);
+    if (!altUrl || altUrl === primaryUrl) return null;
+    return fetchPageAttempt(altUrl, Math.max(5000, Math.min(effectiveTimeout, 7000)));
+  });
 }
 
 // All common contact/about/privacy paths — covers 99% of small business sites.
@@ -375,6 +624,75 @@ export function discoverContactLinks(html: string, origin: string, limit = 6): s
   });
 
   return Array.from(found).slice(0, limit);
+}
+
+/**
+ * Pick the handful of same-origin pages worth fetching for an investor firm:
+ * team/people/partners first, then about/contact, then pitch/portfolio pages.
+ * Keeps crawling fast (one homepage + <=5 subpages) while still finding team
+ * emails, contact inboxes and pitch forms.
+ */
+export function discoverInvestorSubpages(
+  html: string,
+  origin: string,
+  limit = 5,
+): string[] {
+  const $ = cheerio.load(html);
+  const originUrl = new URL(origin);
+  const buckets: [Set<string>, Set<string>, Set<string>] = [new Set(), new Set(), new Set()];
+  const reserved = new Set<string>([
+    "/", "/contact", "/contact-us", "/about", "/about-us", "/team", "/people",
+    "/partners", "/pitch", "/submit", "/apply",
+  ]);
+
+  $("a[href]").each((_, el) => {
+    const raw = ($(el).attr("href") || "").trim();
+    if (!raw || raw.startsWith("#") || raw.startsWith("mailto:") || raw.startsWith("tel:")) return;
+    const label = `${$(el).text()} ${$(el).attr("aria-label") ?? ""} ${$(el).attr("title") ?? ""}`;
+    let url: URL;
+    try {
+      url = new URL(raw, origin);
+    } catch {
+      return;
+    }
+    if (url.origin !== originUrl.origin) return;
+    if (/\.(png|jpe?g|gif|svg|webp|pdf|zip|css|js|ico|mp4|webm)$/i.test(url.pathname)) return;
+    if (/\/(privacy|terms|legal|cookie|login|signin|signup|register|careers?|jobs?|blog|news)(\/|$)/i.test(url.pathname)) return;
+    if (/^\/(wp-admin|wp-content|wp-json|feed|tag|category|author)(\/|$)/i.test(url.pathname)) return;
+    url.hash = "";
+    url.search = "";
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    if (path === "/" || reserved.has(path.toLowerCase())) return;
+    const probe = `${path} ${label}`;
+    const full = `${origin}${path}`;
+    if (/(team|people|partners|leadership|investment[-_ ]team|our[-_ ]team|who[-_ ]we[-_ ]are|founders|founder[-_ ]team)/i.test(probe)) {
+      buckets[0].add(full);
+    } else if (/(about|company|contact|reach[-_ ]us|get[-_ ]in[-_ ]touch|imprint|impressum)/i.test(probe)) {
+      buckets[1].add(full);
+    } else if (/(pitch|submit|apply|deck|portfolio|companies|investments|approach|strategy|focus)/i.test(probe)) {
+      buckets[2].add(full);
+    }
+  });
+
+  const picked: string[] = [];
+  for (const b of buckets) {
+    for (const u of b) {
+      if (picked.length >= limit) break;
+      if (!picked.includes(u)) picked.push(u);
+    }
+  }
+
+  // Fallbacks only when the homepage exposed too few useful links.
+  const defaults = [
+    "/team", "/people", "/about", "/about-us", "/contact", "/contact-us",
+    "/partners", "/pitch", "/submit",
+  ];
+  for (const p of defaults) {
+    if (picked.length >= limit) break;
+    const u = `${origin}${p}`;
+    if (!picked.includes(u)) picked.push(u);
+  }
+  return picked.slice(0, limit);
 }
 
 export async function findEmailForBusiness(websiteUrl: string): Promise<string | null> {
@@ -501,7 +819,7 @@ export async function findEmailForBusinessDetailed(
       for (const email of Array.from(new Set(candidates))) {
         if (!smtpAlive || probeCount >= maxProbes) break;
         probeCount++;
-        const probe = await smtpProbeHost(mxHost, email, `lf_probe_${Date.now()}@${siteDomain}`, 1_200);
+        const probe = await smtpProbeSafe(mxHost, email, `lf_probe_${Date.now()}@${siteDomain}`, 1_200);
         if (probe === "smtp_verified" || probe === "catch_all") return { email, source: "pattern_guess" };
         if (probe === "invalid") continue; // mailbox rejected — next candidate
         smtpAlive = false;                 // port 25 dead — probing is pointless now
@@ -643,6 +961,24 @@ async function lookupMx(domain: string): Promise<MxLookup> {
   return { kind: "transient" };
 }
 
+// Port 25 is blocked on many networks/hosts. Probing every address for 3-4s
+// would stall the whole pipeline, so after one unreachable probe we skip SMTP
+// handshakes for a cooldown and rely on DNS MX verification (mx_verified).
+let smtpBlockedUntil = 0;
+const SMTP_BLOCK_COOLDOWN_MS = 10 * 60_000;
+
+async function smtpProbeSafe(
+  mxHost: string,
+  targetEmail: string,
+  bogusEmail: string,
+  timeoutMs = 1_500,
+): Promise<"smtp_verified" | "catch_all" | "invalid" | "unreachable"> {
+  if (Date.now() < smtpBlockedUntil) return "unreachable";
+  const probe = await smtpProbeHost(mxHost, targetEmail, bogusEmail, timeoutMs);
+  if (probe === "unreachable") smtpBlockedUntil = Date.now() + SMTP_BLOCK_COOLDOWN_MS;
+  return probe;
+}
+
 async function resolveBestMx(domain: string): Promise<string | null> {
   const r = await lookupMx(domain);
   return r.kind === "host" ? r.host : null;
@@ -725,6 +1061,11 @@ function smtpProbeHost(
  * 2. Live DNS MX check
  * 3. Optional SMTP RCPT TO handshake + catch-all detection (falls back to mx_verified if port 25 is blocked)
  */
+// Short-lived in-process verification result cache (same address is often
+// re-checked across scrapers/sessions — avoids duplicate DNS + SMTP probes).
+const verifyCache = new Map<string, { at: number; result: EmailVerifyResult }>();
+const VERIFY_CACHE_TTL = 10 * 60_000;
+
 export async function verifyEmailAddress(
   email: string,
   opts: { smtpCheck?: boolean } = {},
@@ -732,8 +1073,27 @@ export async function verifyEmailAddress(
   if (!isValidEmail(email)) {
     return { valid: false, status: "invalid", mxHost: null };
   }
+  const cacheKey = `${email.toLowerCase()}|${opts.smtpCheck === false ? "mx" : "smtp"}`;
+  const cachedVerify = verifyCache.get(cacheKey);
+  if (cachedVerify && Date.now() - cachedVerify.at < VERIFY_CACHE_TTL) {
+    return cachedVerify.result;
+  }
   const domain = email.split("@")[1]?.toLowerCase();
   if (!domain) return { valid: false, status: "invalid", mxHost: null };
+
+  const result = await verifyEmailAddressUncached(email, domain, opts);
+  if (result.status !== "unverified") {
+    if (verifyCache.size > 5_000) verifyCache.clear();
+    verifyCache.set(cacheKey, { at: Date.now(), result });
+  }
+  return result;
+}
+
+async function verifyEmailAddressUncached(
+  email: string,
+  domain: string,
+  opts: { smtpCheck?: boolean } = {},
+): Promise<EmailVerifyResult> {
 
   const mx = await lookupMx(domain);
   if (mx.kind === "transient") {
@@ -751,7 +1111,7 @@ export async function verifyEmailAddress(
   }
 
   const bogus = `lf_check_${Math.random().toString(36).slice(2, 10)}@${domain}`;
-  const probe = await smtpProbeHost(mx.host, email, bogus, 4000);
+  const probe = await smtpProbeSafe(mx.host, email, bogus, 1_500);
 
   if (probe === "invalid") return { valid: false, status: "invalid", mxHost: mx.host };
   if (probe === "smtp_verified") return { valid: true, status: "smtp_verified", mxHost: mx.host };
@@ -783,9 +1143,29 @@ const INVESTOR_PATHS = [
 
 const SOCIAL_PROFILE_HOSTS = [
   "linkedin.com", "twitter.com", "x.com", "facebook.com", "instagram.com",
-  "crunchbase.com", "angel.co", "wellfound.com", "signal.nfx.com", "youtube.com",
-  "github.com", "medium.com", "substack.com",
+  "crunchbase.com", "angel.co", "angellist.com", "wellfound.com", "signal.nfx.com",
+  "youtube.com", "github.com", "medium.com", "substack.com",
+  // Link-in-bio, social, community and no-code hosts: never a firm website.
+  "vk.com", "vk.ru", "ok.ru", "t.me", "telegram.me", "linktr.ee", "about.me",
+  "f6s.com", "gust.com", "openvc.app", "threads.net", "reddit.com",
+  "pinterest.com", "tumblr.com", "behance.net", "dribbble.com",
+  "wordpress.com", "blogspot.com", "wixsite.com", "sites.google.com", "notion.site",
 ];
+
+export function emailMatchesPersonName(
+  email: string,
+  firstName: string | null | undefined,
+  lastName: string | null | undefined,
+): boolean {
+  const local = (email.split("@")[0] || "").toLowerCase().replace(/[^a-z]/g, "");
+  const f = cleanToken(firstName);
+  const l = cleanToken(lastName);
+  if (!local) return false;
+  if (f.length >= 2 && local.includes(f)) return true;
+  if (l.length >= 3 && local.includes(l)) return true;
+  if (f && l && local.includes(`${f[0]}${l}`)) return true;
+  return false;
+}
 
 export function isFirmWebsite(url: string | null | undefined): boolean {
   if (!url) return false;
@@ -827,12 +1207,11 @@ export function isRelatedDomain(
 
   const labelA = a.split(".")[0] ?? "";
   const labelB = b.split(".")[0] ?? "";
-  if (labelA === labelB) return true;
-
-  // Containment only counts for long brand tokens, so a short generic word
-  // like "plumbing" can never ride in on "…plumbing.co.uk".
-  const [short, long] = labelA.length <= labelB.length ? [labelA, labelB] : [labelB, labelA];
-  return short.length >= 10 && long.includes(short);
+  if (labelA.length >= 4 && labelA === labelB) return true;
+  // Only explicit subdomain relations count (handled above). Arbitrary
+  // substring containment caused false matches (e.g. pace-healthcare.com vs
+  // alloy.health), so never accept it.
+  return false;
 }
 
 function cleanToken(s: string | null | undefined): string {
@@ -969,6 +1348,10 @@ export async function findEmailForPerson(opts: {
   lastName?: string | null;
   allowPatternFallback?: boolean;
   verifySmtp?: boolean;
+  /** Only accept an email whose local part matches this person's name. */
+  requireNameMatch?: boolean;
+  /** Pages already fetched by the caller for this site — avoids refetching. */
+  prefetchedPages?: Array<{ url: string; html: string | null }>;
 }): Promise<PersonEmailResult | null> {
   const first = cleanToken(opts.firstName);
   const last = cleanToken(opts.lastName);
@@ -1002,9 +1385,13 @@ export async function findEmailForPerson(opts: {
     urlsToCheck.add(`${origin}${p}`);
   }
 
-  const pages = await Promise.allSettled(
-    Array.from(urlsToCheck).map(async (u) => ({ url: u, html: await fetchPage(u, 4500) })),
-  );
+  const prefetched = opts.prefetchedPages?.filter((p) => p.html) ?? [];
+  const pages: Array<PromiseSettledResult<{ url: string; html: string | null }>> =
+    prefetched.length > 0
+      ? prefetched.map((p) => ({ status: "fulfilled" as const, value: p }))
+      : await Promise.allSettled(
+          Array.from(urlsToCheck).map(async (u) => ({ url: u, html: await fetchPage(u, 4500) })),
+        );
 
   const candidates: Array<{ email: string; score: number; fromTeam: boolean }> = [];
   for (const res of pages) {
@@ -1012,24 +1399,38 @@ export async function findEmailForPerson(opts: {
     const isTeam = /\/(team|people|partners|leadership)/i.test(res.value.url);
     const emails = extractAllEmailsFromHtml(res.value.html);
     for (const email of emails) {
+      const normalized = email.toLowerCase();
+      if (!isContactableInvestorEmail(normalized, firmDomain, {
+        rowKind: "person",
+        firstName: first,
+        lastName: last,
+      })) continue;
+      if (opts.requireNameMatch && !emailMatchesPersonName(normalized, opts.firstName, opts.lastName)) continue;
       candidates.push({
-        email,
-        score: scorePersonEmail(email, first, last, firmDomain),
+        email: normalized,
+        score: scorePersonEmail(normalized, first, last, firmDomain),
         fromTeam: isTeam,
       });
     }
   }
 
-  // Try remaining paths if nothing found yet
-  if (candidates.length === 0) {
+  // Try remaining paths if nothing found yet (only when we had to fetch pages ourselves)
+  if (candidates.length === 0 && prefetched.length === 0) {
     for (const p of INVESTOR_PATHS.slice(6)) {
       const html = await fetchPage(`${origin}${p}`, 3500);
       if (!html) continue;
       const emails = extractAllEmailsFromHtml(html);
       for (const email of emails) {
+        const normalized = email.toLowerCase();
+        if (!isContactableInvestorEmail(normalized, firmDomain, {
+          rowKind: "person",
+          firstName: first,
+          lastName: last,
+        })) continue;
+        if (opts.requireNameMatch && !emailMatchesPersonName(normalized, opts.firstName, opts.lastName)) continue;
         candidates.push({
-          email,
-          score: scorePersonEmail(email, first, last, firmDomain),
+          email: normalized,
+          score: scorePersonEmail(normalized, first, last, firmDomain),
           fromTeam: false,
         });
       }
@@ -1061,32 +1462,27 @@ export async function findEmailForPerson(opts: {
           ]
         : [`${first}@${firmDomain}`];
 
-      // If SMTP check is enabled, test patterns to find an actually accepted address
+      // If SMTP check is enabled, test patterns; when port 25 is blocked the
+      // verifier falls back to MX verification (mx_verified), which still
+      // confirms the domain genuinely accepts mail for a name-matched guess.
       if (opts.verifySmtp !== false) {
         for (const pEmail of patterns) {
           const check = await verifyEmailAddress(pEmail, { smtpCheck: true });
-          if (check.status === "smtp_verified") {
+          if (check.valid) {
             return {
               email: pEmail,
               verified: true,
-              source: "pattern_inferred",
-              emailStatus: "smtp_verified",
-            };
-          }
-          if (check.status === "catch_all" || check.status === "mx_verified") {
-            return {
-              email: patterns[0],
-              verified: false,
               source: "pattern_inferred",
               emailStatus: check.status,
             };
           }
         }
+        return null;
       }
 
       return {
         email: patterns[0],
-        verified: false,
+        verified: true,
         source: "pattern_inferred",
         emailStatus: "mx_verified",
       };
