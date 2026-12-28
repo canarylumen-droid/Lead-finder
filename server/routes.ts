@@ -413,6 +413,105 @@ router.post("/api/sessions/:id/restart", async (req: Request, res: Response) => 
   res.status(201).json({ session: formatSession(newSession) });
 });
 
+// ── Continue a finished/failed session in place (no duplicate session) ────────
+router.post("/api/sessions/:id/continue", async (req: Request, res: Response) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+  const sessionId = parseInt(String(req.params.id), 10);
+  const session = await getSession(sessionId);
+  if (!session || session.userId !== userId) return void res.status(404).json({ message: "Not found" });
+  if (session.status === "running") return void res.status(400).json({ message: "Session is already running" });
+
+  const body = (req.body ?? {}) as {
+    niches?: string[];
+    investorTypes?: string[];
+    stages?: string[];
+    platforms?: string[];
+    targetVolume?: number;
+  };
+  const oldNiches = tryParse<string[]>(session.niches, []);
+  const niches = Array.isArray(body.niches) && body.niches.length > 0
+    ? body.niches.filter((n) => typeof n === "string" && n.trim()).map((n) => n.trim())
+    : oldNiches;
+  const cities = tryParse<string[]>(session.cities, []);
+  const countriesRaw = tryParse<string[] | null>(session.country, null);
+  const countries = Array.isArray(countriesRaw) ? countriesRaw : [session.country];
+  const extra = tryParse(session.configJson ?? "{}", {}) as Record<string, any>;
+  const sourceType = (session.sourceType || "web_investors") as SourceType;
+  const effective = effectivePlatforms(
+    sourceType,
+    Array.isArray(body.platforms) && body.platforms.length > 0 ? body.platforms : (Array.isArray(extra.platforms) ? extra.platforms : []),
+  );
+  const investorTypes = Array.isArray(body.investorTypes) && body.investorTypes.length > 0
+    ? body.investorTypes
+    : Array.isArray(extra.investorTypes) ? extra.investorTypes : [];
+  const stages = Array.isArray(body.stages) && body.stages.length > 0
+    ? body.stages
+    : Array.isArray(extra.stages) ? extra.stages : [];
+  const targetVolume = Math.max(1, Number(body.targetVolume ?? session.targetVolume) || 1200);
+
+  const existing = await db
+    .select({ email: leads.email })
+    .from(leads)
+    .where(and(eq(leads.sessionId, sessionId), eq(leads.userId, userId)));
+  const initialLeadsCount = existing.length;
+  const initialEmailCount = existing.filter((l) => Boolean(l.email)).length;
+
+  const newExtra = { ...extra, platforms: effective, investorTypes, stages, continuedAt: new Date().toISOString() };
+  await db.update(scrapeSessions).set({
+    status: targetVolume <= initialLeadsCount ? "completed" : "running",
+    leadsCount: initialLeadsCount,
+    emailCount: initialEmailCount,
+    niches: JSON.stringify(niches),
+    targetVolume,
+    configJson: JSON.stringify(newExtra),
+    errorMessage: null,
+    completedAt: targetVolume <= initialLeadsCount ? new Date() : null,
+  }).where(eq(scrapeSessions.id, sessionId));
+
+  if (targetVolume <= initialLeadsCount) {
+    return void res.json({ session: await getSession(sessionId), message: "Session already has enough leads" });
+  }
+
+  cancelledSessions.delete(sessionId);
+  pausedSessions.delete(sessionId);
+
+  const cityCountryMap: Record<string, string> = extra.cityCountryMap ?? {};
+  for (const city of cities) {
+    if (!cityCountryMap[city]) cityCountryMap[city] = countries[0] ?? "Unknown";
+  }
+  const cleanCities = cities.filter((c) => c !== "Global");
+
+  dispatchScrapeSession({
+    sessionId,
+    userId,
+    sourceType,
+    niches: sourceType === "all" ? niches : niches.filter((n) => n !== sourceType),
+    cities: sourceType === "google_maps" ? cities : cleanCities,
+    countries: countries.filter((c) => c !== "Global"),
+    cityCountryMap,
+    businessNiches: extra.businessNiches,
+    maxReviews: session.maxReviews,
+    targetVolume,
+    includePhone: session.includePhone === 1,
+    nfxListSlugs: extra.nfxListSlugs,
+    firmUrls: extra.firmUrls,
+    stages,
+    roles: extra.roles,
+    investorTypes,
+    includeEmailPatterns: Boolean(extra.includeEmailPatterns),
+    onlyWithPitchForm: Boolean(extra.onlyWithPitchForm),
+    onlyGlobalFounders: Boolean(extra.onlyGlobalFounders),
+    verifySmtp: extra.verifySmtp !== false,
+    aiEnrich: Boolean(extra.aiEnrich),
+    platforms: effective,
+    initialLeadsCount,
+    initialEmailCount,
+  }).catch((err) => console.error(`[scraper] continue session ${sessionId} failed:`, err.message));
+
+  res.json({ session: await getSession(sessionId), message: "Session continuing" });
+});
+
 // ── Verify all emails in a session (DNS MX + SMTP check, zero AI) ─────────────
 router.post("/api/sessions/:id/verify-emails", async (req: Request, res: Response) => {
   const userId = requireUser(req, res);
