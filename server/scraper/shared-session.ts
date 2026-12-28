@@ -295,9 +295,13 @@ export async function insertLeadRecord(
   const keys = buildLeadDedupeKeys(data);
   const firmKey = investorFirmKey(data);
   const repKey = firmKey ? `${data.userId}:${firmKey}` : null;
+  // Fast-volume mode: keep the hard safety checks (email/type/niche) and the
+  // DB uniqueness constraint, but skip the soft global/firm dedupe guard so
+  // every verified person discovered on a firm site can be saved.
+  const skipSoftDedupe = process.env.FAST_DUPLICATES === "1";
 
   // ── One row per firm ───────────────────────────────────────────────────────
-  if (repKey) {
+  if (repKey && !skipSoftDedupe) {
     const rep = firmReps.get(repKey);
     if (rep) {
       const samePerson = normalizeNameKey(data.name) === rep.name;
@@ -359,7 +363,7 @@ export async function insertLeadRecord(
     }
   }
 
-  const seenHits = keys.filter((k) => globalSeen.has(k));
+  const seenHits = skipSoftDedupe ? [] : keys.filter((k) => globalSeen.has(k));
   if (seenHits.length > 0) {
     leadDebug(
       `drop global-seen | keys=${seenHits.join(",")} | name=${data.name} | firm=${data.firmName} | email=${email} | web=${data.website}`,

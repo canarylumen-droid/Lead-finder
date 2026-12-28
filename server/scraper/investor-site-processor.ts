@@ -510,6 +510,7 @@ export async function runInvestorSiteEngine(config: InvestorEngineConfig): Promi
   const nicheListRe = buildNicheRelevanceRegex(niches);
 
   const stopNow = () => cancelledSessions.has(sessionId) || state.leadsCount >= targetVolume;
+  const fastDuplicates = process.env.FAST_DUPLICATES === "1";
 
   const targetOrigins = new Map<string, SiteMeta>();
   const explicitOrigins = new Set<string>();
@@ -834,7 +835,8 @@ export async function runInvestorSiteEngine(config: InvestorEngineConfig): Promi
         );
         if (inserted != null) {
           stats.saved++;
-          return; // firm-level dedupe: one row per firm
+          if (!fastDuplicates) return; // normal mode: one contact row per firm
+          continue; // fast mode: save every verified team member
         }
         siteDebug(`${origin} | insert-rejected person-direct name=${m.name} firmName="${firmName}" email=${email} type=${ruleMeta.investorType}`);
       }
@@ -887,7 +889,8 @@ export async function runInvestorSiteEngine(config: InvestorEngineConfig): Promi
             );
             if (inserted != null) {
               stats.saved++;
-              return;
+              if (!fastDuplicates) return;
+              continue;
             }
             siteDebug(`${origin} | insert-rejected person-pattern name=${m.name} firmName="${firmName}" email=${emailRes.email} type=${ruleMeta.investorType}`);
           }

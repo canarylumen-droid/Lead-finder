@@ -60,7 +60,7 @@ async function getSession() {
 }
 
 async function keepAlive() {
-  for (let attempt = 0; attempt < 60; attempt++) {
+  for (let attempt = 0; attempt < 10_000; attempt++) {
     let s;
     try {
       s = await getSession();

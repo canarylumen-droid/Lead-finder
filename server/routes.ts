@@ -428,6 +428,7 @@ router.post("/api/sessions/:id/continue", async (req: Request, res: Response) =>
     stages?: string[];
     platforms?: string[];
     targetVolume?: number;
+    firmUrls?: string[];
   };
   const oldNiches = tryParse<string[]>(session.niches, []);
   const niches = Array.isArray(body.niches) && body.niches.length > 0
@@ -449,6 +450,9 @@ router.post("/api/sessions/:id/continue", async (req: Request, res: Response) =>
     ? body.stages
     : Array.isArray(extra.stages) ? extra.stages : [];
   const targetVolume = Math.max(1, Number(body.targetVolume ?? session.targetVolume) || 1200);
+  const firmUrls = Array.isArray(body.firmUrls) && body.firmUrls.length > 0
+    ? body.firmUrls.filter((u) => typeof u === "string" && u.trim()).map((u) => u.trim())
+    : Array.isArray(extra.firmUrls) ? extra.firmUrls : [];
 
   const existing = await db
     .select({ email: leads.email })
@@ -457,7 +461,7 @@ router.post("/api/sessions/:id/continue", async (req: Request, res: Response) =>
   const initialLeadsCount = existing.length;
   const initialEmailCount = existing.filter((l) => Boolean(l.email)).length;
 
-  const newExtra = { ...extra, platforms: effective, investorTypes, stages, continuedAt: new Date().toISOString() };
+  const newExtra = { ...extra, platforms: effective, investorTypes, stages, firmUrls, continuedAt: new Date().toISOString() };
   await db.update(scrapeSessions).set({
     status: targetVolume <= initialLeadsCount ? "completed" : "running",
     leadsCount: initialLeadsCount,
@@ -495,7 +499,7 @@ router.post("/api/sessions/:id/continue", async (req: Request, res: Response) =>
     targetVolume,
     includePhone: session.includePhone === 1,
     nfxListSlugs: extra.nfxListSlugs,
-    firmUrls: extra.firmUrls,
+    firmUrls,
     stages,
     roles: extra.roles,
     investorTypes,
