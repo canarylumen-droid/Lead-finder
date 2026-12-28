@@ -1,6 +1,11 @@
 LEAD FINDER — RECOVERED LEADS
 Generated: 2026-12-28
 
+ALSO RESTORED INSIDE THE APP
+  Session #562 "Recovered archive — Dec 2026" was added to the main local account
+  (user id 1 / test@leadfinder.local) with the 114 deleted leads. It is a normal
+  completed session in the Dashboard, so they are visible/downloadable again.
+
 MAIN CSV (open this one)
   Desktop:  C:\Users\Desire\Desktop\LeadFinder_ALL_RECOVERED_LEADS_2026-12-28.csv
   Project:  C:\Users\Desire\Desktop\Lead Finder\LeadFinder_ALL_RECOVERED_LEADS_2026-12-28.csv
