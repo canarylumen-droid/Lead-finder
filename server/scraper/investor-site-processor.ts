@@ -4,6 +4,7 @@ import {
   cancelledSessions,
   waitIfPaused,
   loadGlobalSeen,
+  loadKnownLeadHosts,
   insertLeadRecord,
   finalizeSession,
   withTimeout,
@@ -514,12 +515,15 @@ export async function runInvestorSiteEngine(config: InvestorEngineConfig): Promi
 
   const targetOrigins = new Map<string, SiteMeta>();
   const explicitOrigins = new Set<string>();
+  const knownHosts = process.env.SKIP_KNOWN_SITES === "1"
+    ? await loadKnownLeadHosts(userId)
+    : new Set<string>();
   const processedOrigins = new Set<string>();
   const queuedOrigins = new Set<string>();
   const discoveredOrigins = new Set<string>();
   // Host-level dedupe: the same firm often arrives as http/https or www/non-www
   // variants from different list pages and search hits. Process each domain once.
-  const seenHosts = new Set<string>();
+  const seenHosts = new Set<string>(knownHosts);
   const processPromises: Promise<void>[] = [];
   const miningPromises: Promise<void>[] = [];
   const minedDirPages = new Set<string>();

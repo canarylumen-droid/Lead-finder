@@ -178,6 +178,21 @@ interface FirmRep {
 const firmReps = new Map<string, FirmRep>();  // `${userId}:${firmKey}` → rep
 const leadRepKey = new Map<number, string>(); // leadId → rep key
 
+/** Websites already present in this user's leads (used to skip re-crawls). */
+export async function loadKnownLeadHosts(userId: number): Promise<Set<string>> {
+  const rows = await db
+    .select({ website: leads.website })
+    .from(leads)
+    .where(eq(leads.userId, userId))
+    .catch(() => []);
+  const hosts = new Set<string>();
+  for (const row of rows) {
+    const host = websiteHost(row.website);
+    if (host) hosts.add(host);
+  }
+  return hosts;
+}
+
 export async function loadGlobalSeen(userId: number): Promise<Set<string>> {
   const existingRows = await db
     .select({

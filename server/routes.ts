@@ -450,7 +450,7 @@ router.post("/api/sessions/:id/continue", async (req: Request, res: Response) =>
     ? body.stages
     : Array.isArray(extra.stages) ? extra.stages : [];
   const targetVolume = Math.max(1, Number(body.targetVolume ?? session.targetVolume) || 1200);
-  const firmUrls = Array.isArray(body.firmUrls) && body.firmUrls.length > 0
+  const firmUrls = Array.isArray(body.firmUrls)
     ? body.firmUrls.filter((u) => typeof u === "string" && u.trim()).map((u) => u.trim())
     : Array.isArray(extra.firmUrls) ? extra.firmUrls : [];
 
