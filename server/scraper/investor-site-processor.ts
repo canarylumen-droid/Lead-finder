@@ -807,7 +807,8 @@ export async function runInvestorSiteEngine(config: InvestorEngineConfig): Promi
       };
 
       // 1) A team member whose personal mailbox is printed on the site.
-      for (const m of rankedMembers.slice(0, 6)) {
+      const memberCap = fastDuplicates ? 20 : 6;
+      for (const m of rankedMembers.slice(0, memberCap)) {
         if (!m.email) continue;
         const email = m.email.toLowerCase();
         if (!isContactableInvestorEmail(email, siteDomain, {
@@ -848,7 +849,7 @@ export async function runInvestorSiteEngine(config: InvestorEngineConfig): Promi
             !isJunkPersonName(cand.name) &&
             !(isAngelMode && /capital|ventures|fund|partners|group|llc|ltd|inc\.|management/i.test(cand.name)),
         );
-        for (const m of candidatesForPattern.slice(0, 2)) {
+        for (const m of candidatesForPattern.slice(0, fastDuplicates ? 6 : 2)) {
           if (stopNow()) return;
           const emailRes = await withTimeout(
             findEmailForPerson({
