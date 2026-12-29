@@ -1434,32 +1434,77 @@ router.delete("/api/leads", async (req: Request, res: Response) => {
 // ─── CSV builder ──────────────────────────────────────────────────────────────
 type LeadRow = typeof leads.$inferSelect;
 
+const INVESTOR_TYPE_ORDER = [
+  "VC Firm", "Micro VC", "Seed Fund", "Angel Investor", "Syndicate",
+  "Family Office", "Corporate VC", "Accelerator", "Growth Equity", "Investor",
+];
+
 function buildCSV(rows: LeadRow[]): string {
+  // Excel-friendly, outreach-first column order. Grouped by investor type,
+  // then firm name, so VC / Micro VC / Seed / Angel lists stay together.
+  const sorted = [...rows].sort((a, b) => {
+    const ar = INVESTOR_TYPE_ORDER.indexOf(a.investorType || "");
+    const br = INVESTOR_TYPE_ORDER.indexOf(b.investorType || "");
+    const aRank = ar === -1 ? 99 : ar;
+    const bRank = br === -1 ? 99 : br;
+    if (aRank !== bRank) return aRank - bRank;
+    const af = (a.firmName || a.name || "").toLowerCase();
+    const bf = (b.firmName || b.name || "").toLowerCase();
+    if (af !== bf) return af.localeCompare(bf);
+    return (a.name || "").localeCompare(b.name || "");
+  });
+
   const header = [
-    "Source", "Niche", "Name", "Contact Person", "Contact Role", "Contact Phone",
-    "Email Type", "Business Started", "Years in Business",
-    "Role / Title", "Firm / Company", "Investor Type",
-    "Accepts Global Founders", "Stages", "Sectors", "Check Size", "Fund Size",
-    "City", "Country", "Address", "Phone",
-    "Email", "Archived Non-Person Email", "Email Source", "Email Status", "Email Verified",
-    "Has Pitch Form", "Pitch Form URL",
-    "Website", "LinkedIn URL", "Twitter URL", "Crunchbase URL", "AngelList URL",
-    "Profile / Maps URL", "Bio / Notes", "Rating", "Reviews",
+    "Firm / Company", "Investor Type", "Contact Name", "Role / Title",
+    "Email", "Email Status", "Email Verified",
+    "Website", "LinkedIn URL",
+    "Stages", "Sectors", "Check Size", "Fund Size",
+    "Country", "City",
+    "Pitch Form URL", "Has Pitch Form",
+    "Phone", "Contact Phone",
+    "Source", "Niche", "Name",
+    "Email Source", "Archived Non-Person Email",
+    "Twitter URL", "Crunchbase URL", "AngelList URL", "Profile / Maps URL",
+    "Address", "Bio / Notes",
+    "Rating", "Reviews", "Business Started", "Years in Business",
+    "Accepts Global Founders",
   ].map(csv).join(",");
 
-  const body = rows.map((l) => [
+  const body = sorted.map((l) => [
+    csv(l.firmName || l.name),
+    csv(l.investorType ?? ""),
+    csv(l.contactName || l.name),
+    csv(l.roleTitle ?? l.contactRole ?? ""),
+    csv(l.email ?? ""),
+    csv(l.emailStatus ?? ""),
+    l.emailVerified === 1 ? "Yes" : l.email ? "Unverified" : "",
+    csv(l.website ?? ""),
+    csv(l.linkedinUrl ?? ""),
+    csv(l.stages ?? ""),
+    csv(l.sectors ?? ""),
+    csv(l.checkSize ?? ""),
+    csv(l.fundSize ?? ""),
+    csv(l.country),
+    csv(l.city),
+    csv(l.pitchFormUrl ?? ""),
+    l.hasPitchForm === 1 ? "Yes" : "No",
+    csv(formatPhone(l.phone, l.country)),
+    csv(l.contactPhone ?? ""),
     csv(l.sourceType ?? "google_maps"),
     csv(l.niche),
     csv(l.name),
-    csv(l.contactName ?? ""),
-    csv(l.contactRole ?? ""),
-    csv(l.contactPhone ?? ""),
-    csv(l.emailType ?? ""),
+    csv(l.emailSource ?? ""),
+    csv(l.genericEmail ?? ""),
+    csv(l.twitterUrl ?? ""),
+    csv(l.crunchbaseUrl ?? ""),
+    csv(l.angellistUrl ?? ""),
+    csv(l.mapsUrl ?? ""),
+    csv(l.address ?? ""),
+    csv(l.bio ?? ""),
+    csv(l.rating ?? ""),
+    l.reviewsCount ?? "",
     csv(l.businessStarted ?? ""),
     l.yearsInBusiness ?? "",
-    csv(l.roleTitle ?? ""),
-    csv(l.firmName ?? ""),
-    csv(l.investorType ?? ""),
     csv(
       l.geoFocus === "global"
         ? "Yes"
@@ -1467,32 +1512,9 @@ function buildCSV(rows: LeadRow[]): string {
           ? "No — region only"
           : "Unknown",
     ),
-    csv(l.stages ?? ""),
-    csv(l.sectors ?? ""),
-    csv(l.checkSize ?? ""),
-    csv(l.fundSize ?? ""),
-    csv(l.city),
-    csv(l.country),
-    csv(l.address ?? ""),
-    csv(formatPhone(l.phone, l.country)),
-    csv(l.email ?? ""),
-    csv(l.genericEmail ?? ""),
-    csv(l.emailSource ?? ""),
-    csv(l.emailStatus ?? ""),
-    l.emailVerified === 1 ? "Yes" : l.email ? "Unverified" : "",
-    l.hasPitchForm === 1 ? "Yes" : "No",
-    csv(l.pitchFormUrl ?? ""),
-    csv(l.website ?? ""),
-    csv(l.linkedinUrl ?? ""),
-    csv(l.twitterUrl ?? ""),
-    csv(l.crunchbaseUrl ?? ""),
-    csv(l.angellistUrl ?? ""),
-    csv(l.mapsUrl ?? ""),
-    csv(l.bio ?? ""),
-    csv(l.rating ?? ""),
-    l.reviewsCount ?? "",
-  ].join(",")).join("\n");
-  return header + "\n" + body;
+  ].join(",")).join("\r\n");
+  // BOM so Excel opens accents / ₹ / é correctly.
+  return "\uFEFF" + header + "\r\n" + body + "\r\n";
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
