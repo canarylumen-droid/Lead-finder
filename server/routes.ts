@@ -9,7 +9,7 @@ import { effectivePlatforms } from "./scraper/platforms.js";
 import { scraperEvents } from "./events.js";
 import { fetchNfxInvestorLists } from "./scraper/nfx-signal-scraper.js";
 import { isAiConfiguredAsync } from "./scraper/ai-enricher.js";
-import { verifyEmailAddress, findEmailForBusinessDetailed, hasMXRecord, scoreEmail, classifyEmailType, emailTypeRank, isRelatedDomain, nameFromEmail, firstFromEmail } from "./scraper/email-finder.js";
+import { verifyEmailAddress, findEmailForBusinessDetailed, hasMXRecord, scoreEmail, classifyEmailType, emailTypeRank, isRelatedDomain, nameFromEmail, firstFromEmail, isValidEmail, isBlockedContactLocal } from "./scraper/email-finder.js";
 import { enrichBusinessContact } from "./scraper/contact-enricher.js";
 import pLimit from "p-limit";
 import { db } from "./db.js";
@@ -529,7 +529,10 @@ router.post("/api/sessions/:id/verify-emails", async (req: Request, res: Respons
     .from(leads)
     .where(and(eq(leads.sessionId, sessionId), eq(leads.userId, userId), isNotNull(leads.email)));
 
-  const limit = pLimit(10);
+  // Fast default: syntax + MX/DNS, not a 30s SMTP handshake per address.
+  // Pass {"smtp": true} only for a deep deliverability pass.
+  const smtpCheck = req.body?.smtp === true || req.query.smtp === "true";
+  const limit = pLimit(smtpCheck ? 10 : 25);
   let checked = 0;
   let validCount = 0;
   let smtpVerified = 0;
@@ -541,15 +544,20 @@ router.post("/api/sessions/:id/verify-emails", async (req: Request, res: Respons
       limit(async () => {
         if (!l.email) return;
         checked++;
-        const r = await verifyEmailAddress(l.email, { smtpCheck: true });
-        if (r.valid) validCount++;
+        const email = l.email.toLowerCase();
+        const local = email.split("@")[0] ?? "";
+        const r = await verifyEmailAddress(email, { smtpCheck });
+        const hardInvalid = !isValidEmail(email) || isBlockedContactLocal(local);
+        const isValid = r.valid && !hardInvalid;
+        const status = hardInvalid ? "invalid" : r.status;
+        if (isValid) validCount++;
         else invalid++;
-        if (r.status === "smtp_verified") smtpVerified++;
-        if (r.status === "catch_all") catchAll++;
+        if (status === "smtp_verified") smtpVerified++;
+        if (status === "catch_all") catchAll++;
 
         await db
           .update(leads)
-          .set({ emailVerified: r.valid ? 1 : 0, emailStatus: r.status })
+          .set({ emailVerified: isValid ? 1 : 0, emailStatus: status })
           .where(eq(leads.id, l.id))
           .catch(() => {});
       }),
